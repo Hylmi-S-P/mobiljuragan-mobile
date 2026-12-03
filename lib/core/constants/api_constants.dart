@@ -105,8 +105,9 @@ class ApiConstants {
 
   /// Timeout khusus asisten AI.
   ///
-  /// Lebih panjang dari [timeoutDuration] karena backend menunggu model sampai
-  /// 45 detik sebelum memberi teks cadangan. Kalau klien menyerah lebih dulu,
-  /// pelanggan melihat galat padahal jawabannya sebenarnya sedang dibuat.
-  static const Duration aiTimeoutDuration = Duration(seconds: 60);
+  /// Lebih panjang dari [timeoutDuration] karena budget orkestrator backend adalah
+  /// 90 detik (toleransi first-token Kenari 50 detik + tool calling / failover).
+  /// Kalau klien menyerah lebih dulu, pelanggan melihat galat padahal jawabannya
+  /// sedang dibuat.
+  static const Duration aiTimeoutDuration = Duration(seconds: 95);
 }

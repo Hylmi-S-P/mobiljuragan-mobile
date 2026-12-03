@@ -73,12 +73,45 @@ class FakeAiChatApiService extends AiChatApiService {
 class FakeTicketApiService extends TicketApiService {
   int handoverCount = 0;
   String? lastHandoverTicketId;
+  final List<String> events;
+  final Future<void> Function()? onAddMessage;
+
+  FakeTicketApiService({List<String>? events, this.onAddMessage})
+      : events = events ?? <String>[];
+
+  @override
+  Future<Map<String, dynamic>> addMessage({
+    required String ticketId,
+    required String message,
+  }) async {
+    events.add('addMessage:start');
+    if (onAddMessage != null) {
+      await onAddMessage!();
+    }
+    events.add('addMessage:done');
+    return {'id': 'msg-stub', 'body': message};
+  }
 
   @override
   Future<bool> handoverTicket(String ticketId) async {
     handoverCount++;
     lastHandoverTicketId = ticketId;
     return true;
+  }
+}
+
+class _OrderedAiApiService extends AiApiService {
+  final List<String> events;
+
+  _OrderedAiApiService(this.events);
+
+  @override
+  Future<AiChatResult> kirimPesan({
+    required String pesan,
+    String? ticketId,
+  }) async {
+    events.add('kirimPesan');
+    return const AiChatResult(balasan: 'Jawaban AI berurutan.');
   }
 }
 
@@ -210,7 +243,10 @@ void main() {
           },
         ),
       );
-      final controller = SupportController(aiApiService: throwingAi);
+      final controller = SupportController(
+        aiApiService: throwingAi,
+        ticketApiService: FakeTicketApiService(),
+      );
       const key = 'ticket_tck-409-test';
 
       controller.sendUserMessage(
@@ -227,6 +263,33 @@ void main() {
       expect(messages.length, equals(1));
       expect(messages.single.isFromUser, isTrue);
       expect(messages.single.message, equals('Halo apakah ada admin?'));
+    });
+
+    test('sendUserMessage pada tiket menunggu addMessage selesai sebelum memanggil kirimPesan AI', () async {
+      final events = <String>[];
+      final fakeTicket = FakeTicketApiService(
+        events: events,
+        onAddMessage: () => Future<void>.delayed(const Duration(milliseconds: 25)),
+      );
+      final orderedAi = _OrderedAiApiService(events);
+      final controller = SupportController(
+        aiApiService: orderedAi,
+        ticketApiService: fakeTicket,
+      );
+      const key = 'ticket_tck-seq-test';
+
+      controller.sendUserMessage(
+        text: 'Bagaimana syarat lepas kunci?',
+        conversationKey: key,
+      );
+
+      await Future<void>.delayed(const Duration(milliseconds: 60));
+
+      expect(events, equals(['addMessage:start', 'addMessage:done', 'kirimPesan']));
+      final messages = controller.getMessages(key);
+      expect(messages.length, equals(2));
+      expect(messages.last.isAI, isTrue);
+      expect(messages.last.message, equals('Jawaban AI berurutan.'));
     });
   });
 }
