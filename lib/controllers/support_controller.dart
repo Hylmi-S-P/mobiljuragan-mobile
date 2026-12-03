@@ -908,38 +908,69 @@ class SupportController extends ChangeNotifier {
     list.add(userMsg);
     notifyListeners();
 
-    // Jika percakapan merupakan tiket kendala, kirim pesan ke backend REST API.
-    //
-    // Sebelumnya pengiriman dilepas dengan unawaited(), sehingga kegagalan jaringan
-    // tidak pernah terlihat: pesan tetap tampil seolah terkirim padahal server tidak
-    // menerimanya, dan pelanggan menunggu balasan yang tidak akan pernah datang.
-    // Sekarang hasilnya ditunggu, lalu pesan ditandai gagal bila server menolak.
+    // Jika percakapan merupakan tiket kendala, kirim pesan ke backend REST API lebih
+    // dulu sebelum meminta balasan AI agar tidak terjadi tabrakan transaksi paralel.
     if (conversationKey.startsWith('ticket_')) {
       final ticketId = conversationKey.replaceFirst('ticket_', '');
-
-      _kirimPesanTiket(
-        ticketId: ticketId,
-        pesan: text.trim(),
-        pesanLokal: userMsg,
-      );
+      if (isHandedOff) {
+        unawaited(
+          _kirimPesanTiket(
+            ticketId: ticketId,
+            pesan: text.trim(),
+            pesanLokal: userMsg,
+          ),
+        );
+      } else {
+        unawaited(
+          _kirimPesanTiketLaluMintaAi(
+            ticketId: ticketId,
+            pesan: text.trim(),
+            pesanLokal: userMsg,
+            conversationKey: conversationKey,
+          ),
+        );
+      }
+      return;
     }
 
-    /* Balasan AI diambil dari backend sungguhan.
-     *
-     * Permintaan dikirim ke POST /ai/chat. Jika percakapan terkait tiket kendala,
-     * id tiket disertakan agar backend mencatat pertanyaan dan jawaban AI pada tiket yang sama.
-     * Untuk obrolan umum (general) atau koordinasi pesanan, id tiket bernilai null. */
+    /* Balasan AI diambil dari backend sungguhan untuk obrolan umum tanpa tiket. */
     if (!isHandedOff) {
-      final ticketId = conversationKey.startsWith('ticket_')
-          ? conversationKey.replaceFirst('ticket_', '')
-          : null;
       unawaited(
         _mintaBalasanAi(
-          ticketId: ticketId,
+          ticketId: null,
           pesan: text.trim(),
           conversationKey: conversationKey,
         ),
       );
+    }
+  }
+
+  /// Menyimpan pesan tiket ke backend terlebih dahulu lalu meminta balasan AI.
+  Future<void> _kirimPesanTiketLaluMintaAi({
+    required String ticketId,
+    required String pesan,
+    required ChatMessageModel pesanLokal,
+    required String conversationKey,
+  }) async {
+    final gen = _generation;
+    _isAiThinking[conversationKey] = true;
+    notifyListeners();
+
+    try {
+      await _kirimPesanTiket(
+        ticketId: ticketId,
+        pesan: pesan,
+        pesanLokal: pesanLokal,
+      );
+      if (gen != _generation) return;
+      await _mintaBalasanAi(
+        ticketId: ticketId,
+        pesan: pesan,
+        conversationKey: conversationKey,
+      );
+    } finally {
+      _isAiThinking[conversationKey] = false;
+      notifyListeners();
     }
   }
 
