@@ -70,10 +70,8 @@ class VehicleController extends ChangeNotifier {
     _vehiclesSubscription = repo
         .watchVehicles(userId: _userId)
         .listen((updatedVehicles) {
-      if (updatedVehicles.isNotEmpty) {
-        _vehicles = updatedVehicles;
-        notifyListeners();
-      }
+      _vehicles = updatedVehicles;
+      notifyListeners();
     });
   }
 

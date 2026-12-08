@@ -1,3 +1,5 @@
+import 'package:flutter/foundation.dart';
+
 import '../network/app_config_api_service.dart';
 
 /// Penyimpan pengaturan publik yang berlaku selama aplikasi berjalan.
@@ -5,8 +7,10 @@ import '../network/app_config_api_service.dart';
 /// Satu sumber untuk seluruh layar, supaya tarif jasa supir di layar pelanggan
 /// sama dengan tarif yang dipakai server, dan tidak ada layar yang memakai angka
 /// lama setelah admin mengubahnya.
-class AppConfigStore {
+class AppConfigStore extends ChangeNotifier {
   AppConfigStore._();
+
+  static final AppConfigStore instance = AppConfigStore._();
 
   static AppConfig _config = AppConfig.fallback;
 
@@ -23,11 +27,13 @@ class AppConfigStore {
   /// Mengganti pengaturan yang berlaku.
   static void terapkan(AppConfig config) {
     _config = config;
+    instance.notifyListeners();
   }
 
   /// Mengembalikan ke nilai cadangan. Dipakai pengujian supaya nilai dari satu
   /// kasus tidak merembes ke kasus berikutnya.
   static void reset() {
     _config = AppConfig.fallback;
+    instance.notifyListeners();
   }
 }

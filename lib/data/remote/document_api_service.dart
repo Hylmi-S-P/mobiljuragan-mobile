@@ -4,6 +4,7 @@ import 'package:http_parser/http_parser.dart';
 import 'package:image_picker/image_picker.dart';
 import '../../core/constants/api_constants.dart';
 import '../../core/network/api_client.dart';
+import '../../core/util/berkas_unduhan.dart';
 import '../../models/booking_document_model.dart';
 
 /// Berkas dokumen resmi hasil unduhan.
@@ -99,7 +100,10 @@ class DocumentApiService {
         .firstMatch(header);
     if (utf8 != null) {
       try {
-        return Uri.decodeComponent(utf8.group(1)!.trim());
+        return BerkasUnduhan.sanitasiNamaBerkas(
+          Uri.decodeComponent(utf8.group(1)!.trim()),
+          cadangan: cadangan,
+        );
       } catch (_) {
         // Nama tidak bisa didekode; pakai cadangan.
       }
@@ -109,7 +113,9 @@ class DocumentApiService {
         RegExp(r'filename="?([^";]+)"?', caseSensitive: false).firstMatch(header);
     if (biasa != null) {
       final nama = biasa.group(1)!.trim();
-      if (nama.isNotEmpty) return nama;
+      if (nama.isNotEmpty) {
+        return BerkasUnduhan.sanitasiNamaBerkas(nama, cadangan: cadangan);
+      }
     }
 
     return cadangan;

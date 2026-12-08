@@ -67,6 +67,7 @@ class _OrderStatusScreenState extends State<OrderStatusScreen> with WidgetsBindi
 
   Timer? _pollingTimer;
   bool _pollingFinished = false;
+  bool _isPollingInFlight = false;
   bool _notificationShown = false;
   bool _isTariffDetailsExpanded = false;
   bool _isRefreshing = false;
@@ -234,60 +235,71 @@ class _OrderStatusScreenState extends State<OrderStatusScreen> with WidgetsBindi
   }
 
   Future<void> _pollBookingStatus() async {
-    final controller = context.read<BookingController>();
-    final targetId = _trackingBookingId ?? widget.booking?.id ?? controller.activeBooking?.id;
-    if (targetId == null) return;
-
-    BookingModel? currentBooking;
+    if (_isPollingInFlight) return;
+    _isPollingInFlight = true;
     try {
-      currentBooking = controller.bookingHistory.firstWhere((b) => b.id == targetId);
-    } catch (_) {
-      currentBooking = widget.booking ?? controller.activeBooking;
-    }
+      final controller = context.read<BookingController>();
+      final targetId =
+          _trackingBookingId ?? widget.booking?.id ?? controller.activeBooking?.id;
+      if (targetId == null) return;
 
-    if (currentBooking == null) return;
-
-    // Polling tetap aktif selama pesanan belum mencapai status akhir (selesai atau dibatalkan)
-    final isFinished = currentBooking.status == BookingStatus.selesai ||
-        currentBooking.status == BookingStatus.dibatalkan;
-
-    if (isFinished) {
-      _pollingTimer?.cancel();
-      _pollingFinished = true;
-      return;
-    }
-
-    final bookingId = currentBooking.id;
-    final hasUpdated = await controller.refreshActiveBookingStatus(bookingId);
-    if (!mounted || _disposed) return;
-
-    if (hasUpdated) {
-      BookingModel? updatedBooking;
+      BookingModel? currentBooking;
       try {
-        updatedBooking = controller.bookingHistory.firstWhere((b) => b.id == bookingId);
+        currentBooking = controller.bookingHistory.firstWhere((b) => b.id == targetId);
       } catch (_) {
-        updatedBooking = controller.activeBooking;
+        currentBooking = widget.booking ?? controller.activeBooking;
       }
 
-      if (updatedBooking != null) {
-        if (updatedBooking.status == BookingStatus.menungguPembayaran && !_notificationShown) {
-          _onStatusUpdatedToConfirmed(updatedBooking);
-        } else if (updatedBooking.status == BookingStatus.mobilSiapDigunakan ||
-            updatedBooking.status == BookingStatus.pembayaranSelesai ||
-            updatedBooking.status == BookingStatus.verifikasiKantor) {
-          _onStatusUpdatedToInProgress(updatedBooking);
-          // Polling sengaja tetap berlanjut agar penyelesaian sewa oleh admin terdeteksi otomatis
-        } else if (updatedBooking.status == BookingStatus.selesai) {
-          _pollingTimer?.cancel();
-          _pollingFinished = true;
-          _onStatusUpdatedToCompleted(updatedBooking);
-        } else if (updatedBooking.status == BookingStatus.dibatalkan) {
-          _pollingTimer?.cancel();
-          _pollingFinished = true;
-          _onStatusUpdatedToRejected(updatedBooking);
+      if (currentBooking == null) return;
+
+      // Polling tetap aktif selama pesanan belum mencapai status akhir (selesai atau dibatalkan)
+      final isFinished = currentBooking.status == BookingStatus.selesai ||
+          currentBooking.status == BookingStatus.dibatalkan;
+
+      if (isFinished) {
+        _pollingTimer?.cancel();
+        _pollingFinished = true;
+        return;
+      }
+
+      final bookingId = currentBooking.id;
+      final hasUpdated = await controller.refreshActiveBookingStatus(bookingId);
+      if (!mounted || _disposed) return;
+
+      if (hasUpdated) {
+        BookingModel? updatedBooking;
+        try {
+          updatedBooking = controller.bookingHistory.firstWhere((b) => b.id == bookingId);
+        } catch (_) {
+          updatedBooking = controller.activeBooking;
+        }
+
+        if (updatedBooking != null) {
+          if (updatedBooking.status == BookingStatus.menungguPembayaran &&
+              !_notificationShown) {
+            _onStatusUpdatedToConfirmed(updatedBooking);
+          } else if (updatedBooking.status == BookingStatus.mobilSiapDigunakan ||
+              updatedBooking.status == BookingStatus.pembayaranSelesai ||
+              updatedBooking.status == BookingStatus.verifikasiKantor) {
+            _onStatusUpdatedToInProgress(updatedBooking);
+            // Polling sengaja tetap berlanjut agar penyelesaian sewa oleh admin terdeteksi otomatis
+          } else if (updatedBooking.status == BookingStatus.selesai) {
+            _pollingTimer?.cancel();
+            _pollingFinished = true;
+            _onStatusUpdatedToCompleted(updatedBooking);
+          } else if (updatedBooking.status == BookingStatus.dibatalkan) {
+            _pollingTimer?.cancel();
+            _pollingFinished = true;
+            _onStatusUpdatedToRejected(updatedBooking);
+          }
         }
       }
-      _loadPayment();
+
+      if (hasUpdated || currentBooking.status == BookingStatus.menungguPembayaran) {
+        await _loadPayment();
+      }
+    } finally {
+      _isPollingInFlight = false;
     }
   }
 
@@ -386,6 +398,7 @@ class _OrderStatusScreenState extends State<OrderStatusScreen> with WidgetsBindi
   }
 
   Future<void> _manualRefreshStatus(BookingModel booking) async {
+    if (_isRefreshing) return;
     setState(() => _isRefreshing = true);
     final controller = context.read<BookingController>();
     final hasUpdated = await controller.refreshActiveBookingStatus(booking.id);
@@ -3588,6 +3601,7 @@ class _OrderStatusScreenState extends State<OrderStatusScreen> with WidgetsBindi
   }
 
   Future<void> _submitDocuments(BookingModel booking) async {
+    if (_isUploadingDocument) return;
     final statement = _draftStatement;
     final ktp = _draftKtp;
     final sim = _draftSim;
@@ -5507,10 +5521,11 @@ class _OnlinePaymentSheetModalState extends State<OnlinePaymentSheetModal>
   int _selectedTab = 0; // 0: QRIS Dinamis, 1: Transfer Bank
   String _selectedBank = 'Bank BRI';
   bool _isCheckingStatus = false;
-  // ignore: unused_field
   bool _isLoadingPayment = true;
+  bool _isInitPaymentInFlight = false;
+  bool _isCreatingPayment = false;
+  String? _paymentLoadError;
 
-  // ignore: unused_field
   PaymentModel? _payment;
   Timer? _countdownTimer;
 
@@ -5527,7 +5542,9 @@ class _OnlinePaymentSheetModalState extends State<OnlinePaymentSheetModal>
 
   late int _baseAmount;
   late int _totalAmount;
-  late String _qrisPayload;
+  String _qrisPayload = '';
+  String? _uploadedProofMediaId;
+  String? _uploadedProofKey;
 
   ApiClient? _sharedApiClient() {
     try {
@@ -5555,13 +5572,7 @@ class _OnlinePaymentSheetModalState extends State<OnlinePaymentSheetModal>
   void initState() {
     super.initState();
     _baseAmount = widget.booking.totalCost;
-    /* Tidak ada lagi tambahan angka lokal. Sebelumnya layar ini menambahkan
-       "kode unik" 3 digit hasil hash id pesanan ke total tagihan, sementara
-       server memakai kode 1-100 miliknya sendiri — dua angka berbeda, dan
-       keduanya tidak pernah cocok dengan mutasi bank. Nominal kini murni dari
-       server, diverifikasi manual oleh admin. */
     _totalAmount = _baseAmount;
-    _qrisPayload = PaymentModel.generateDynamicQris(_totalAmount);
 
     WidgetsBinding.instance.addObserver(this);
     _startCountdown();
@@ -5601,83 +5612,195 @@ class _OnlinePaymentSheetModalState extends State<OnlinePaymentSheetModal>
     }
   }
 
-  Future<void> _initPayment() async {
-    try {
-      // 1. Cek apakah sudah ada payment di backend
-      PaymentModel? payment = await _apiService.getPaymentByBooking(widget.booking.id);
-      // 2. Buat tagihan baru jika belum ada
-      payment ??= await _apiService.createPayment(
-        bookingId: widget.booking.id,
-        method: PaymentMethod.qris,
-      );
+  String _resolveQrisPayload(PaymentModel active) {
+    final serverPayload = active.qrisPayload?.trim() ?? '';
+    if (serverPayload.isNotEmpty) {
+      final extracted = PaymentModel.extractQrisAmount(serverPayload);
+      if (active.totalAmount > 0 && extracted != active.totalAmount) {
+        return PaymentModel.generateDynamicQris(active.totalAmount, serverPayload);
+      }
+      return serverPayload;
+    }
+    if (active.method == PaymentMethod.qris && active.totalAmount > 0) {
+      return PaymentModel.generateDynamicQris(active.totalAmount);
+    }
+    return '';
+  }
 
-      final active = payment;
-      if (mounted) {
+  void _terapkanPayment(PaymentModel active) {
+    _payment = active;
+    _baseAmount = active.baseAmount;
+    _totalAmount = active.totalAmount;
+    _expiresAt = active.expiresAt;
+    _wasExpired = _expiresAt != null && _expiresAt!.isBefore(DateTime.now());
+    _countdownLabel.value = _formatCountdown();
+    _qrisPayload = _resolveQrisPayload(active);
+    if (active.isFailed) {
+      _isProofUploaded = false;
+    } else if (active.isPendingVerification) {
+      _isProofUploaded = true;
+    }
+    if (_senderNameController.text.isEmpty &&
+        active.senderAccount != null &&
+        active.senderAccount!.isNotEmpty) {
+      _senderNameController.text = active.senderAccount!;
+    }
+    if (active.method == PaymentMethod.bankTransfer) {
+      _selectedTab = 1;
+      if (active.bankName != null && active.bankName!.isNotEmpty) {
+        _selectedBank = active.bankName!;
+      }
+    }
+    _paymentLoadError = null;
+  }
+
+  Future<void> _initPayment() async {
+    if (_isInitPaymentInFlight) return;
+    _isInitPaymentInFlight = true;
+    if (_payment == null && mounted) {
+      setState(() {
+        _isLoadingPayment = true;
+        _paymentLoadError = null;
+      });
+    }
+
+    try {
+      final payment = await _apiService.getPaymentByBooking(widget.booking.id);
+      if (!mounted) return;
+
+      if (payment != null) {
         setState(() {
-          _payment = active;
-          _baseAmount = active.baseAmount;
-          _totalAmount = active.totalAmount;
-          /* Nilai dari server selalu dipakai apa adanya, termasuk saat null:
-             lebih baik menampilkan "Menunggu tagihan" daripada waktu karangan
-             yang membuat pelanggan mengira masih punya 12 jam. */
-          _expiresAt = active.expiresAt;
-          _wasExpired =
-              _expiresAt != null && _expiresAt!.isBefore(DateTime.now());
-          _countdownLabel.value = _formatCountdown();
-          if (active.qrisPayload != null && active.qrisPayload!.isNotEmpty) {
-            _qrisPayload = active.qrisPayload!;
-          }
-          if (active.isFailed) {
-            _isProofUploaded = false;
-          } else if (active.isPendingVerification) {
-            _isProofUploaded = true;
-          }
-          if (_senderNameController.text.isEmpty &&
-              active.senderAccount != null &&
-              active.senderAccount!.isNotEmpty) {
-            _senderNameController.text = active.senderAccount!;
-          }
-          if (active.method == PaymentMethod.bankTransfer) {
-            _selectedTab = 1;
-            if (active.bankName != null && active.bankName!.isNotEmpty) {
-              _selectedBank = active.bankName!;
-            }
-          }
+          _terapkanPayment(payment);
           _isLoadingPayment = false;
         });
 
-        if (active.isPaid) {
-          _handlePaymentSuccess(active);
+        if (payment.isPaid) {
+          await _handlePaymentSuccess(payment);
         }
-        widget.onPaymentUpdated?.call(active);
+        widget.onPaymentUpdated?.call(payment);
+      } else {
+        setState(() {
+          _payment = null;
+          _qrisPayload = '';
+          _expiresAt = null;
+          _wasExpired = false;
+          _countdownLabel.value = _formatCountdown();
+          _paymentLoadError = null;
+          _isLoadingPayment = false;
+        });
       }
     } on SocketException {
       if (mounted) {
         setState(() {
           _isLoadingPayment = false;
+          _paymentLoadError =
+              'Tidak dapat terhubung ke server. Periksa koneksi internet Anda lalu muat ulang.';
         });
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            backgroundColor: AppColors.primaryNavy,
-            behavior: SnackBarBehavior.floating,
-            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-            content: const Text(
-              'Mode Offline: Menampilkan data tagihan & QRIS dinamis mandiri lokal.',
-              style: TextStyle(fontFamily: 'Inter', fontSize: AppTypography.sizeCaption),
-            ),
-          ),
-        );
       }
     } on TimeoutException {
       if (mounted) {
         setState(() {
           _isLoadingPayment = false;
+          _paymentLoadError =
+              'Waktu tunggu habis saat mengambil data pembayaran dari server.';
         });
       }
-    } catch (_) {
+    } on ApiException catch (e) {
       if (mounted) {
         setState(() {
           _isLoadingPayment = false;
+          _paymentLoadError = e.message;
+        });
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _isLoadingPayment = false;
+          _paymentLoadError = PesanGalat.ramah(
+            'Data pembayaran belum berhasil dimuat',
+            galat: e,
+          );
+        });
+      }
+    } finally {
+      _isInitPaymentInFlight = false;
+    }
+  }
+
+  Future<PaymentModel> _buatTagihanSesuaiMetode(
+    PaymentMethod method, {
+    String? notes,
+  }) async {
+    PaymentModel created;
+    try {
+      created = await _apiService.createPayment(
+        bookingId: widget.booking.id,
+        method: method,
+        notes: notes,
+      );
+    } on ApiException catch (e) {
+      if (e.statusCode == 409) {
+        final existing = await _apiService.getPaymentByBooking(widget.booking.id);
+        if (existing == null) rethrow;
+        created = existing;
+      } else {
+        rethrow;
+      }
+    }
+
+    if (mounted) {
+      setState(() {
+        _terapkanPayment(created);
+        _isLoadingPayment = false;
+      });
+      widget.onPaymentUpdated?.call(created);
+      if (created.isPaid) {
+        await _handlePaymentSuccess(created);
+      }
+    }
+    return created;
+  }
+
+  Future<void> _buatTagihanQris() async {
+    if (_isCreatingPayment) return;
+    setState(() {
+      _isCreatingPayment = true;
+      _paymentLoadError = null;
+    });
+    try {
+      await _buatTagihanSesuaiMetode(PaymentMethod.qris);
+    } on SocketException {
+      if (mounted) {
+        setState(() {
+          _paymentLoadError =
+              'Tidak dapat terhubung ke server untuk membuat kode QRIS.';
+        });
+      }
+    } on TimeoutException {
+      if (mounted) {
+        setState(() {
+          _paymentLoadError = 'Permintaan kode QRIS ke server melebihi batas waktu.';
+        });
+      }
+    } on ApiException catch (e) {
+      if (mounted) {
+        setState(() {
+          _paymentLoadError = e.message;
+        });
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _paymentLoadError = PesanGalat.ramah(
+            'Gagal membuat kode QRIS dari server',
+            galat: e,
+          );
+        });
+      }
+    } finally {
+      if (mounted) {
+        setState(() {
+          _isCreatingPayment = false;
         });
       }
     }
@@ -5725,12 +5848,13 @@ class _OnlinePaymentSheetModalState extends State<OnlinePaymentSheetModal>
 
       if (payment != null) {
         setState(() {
-          _payment = payment;
+          _terapkanPayment(payment);
+          _isLoadingPayment = false;
         });
         widget.onPaymentUpdated?.call(payment);
 
         if (payment.isPaid) {
-          _handlePaymentSuccess(payment);
+          await _handlePaymentSuccess(payment);
           return;
         }
 
@@ -5848,24 +5972,26 @@ class _OnlinePaymentSheetModalState extends State<OnlinePaymentSheetModal>
     }
   }
 
-  void _handlePaymentSuccess(PaymentModel payment) {
+  Future<void> _handlePaymentSuccess(PaymentModel payment) async {
     if (!mounted) return;
-    Navigator.pop(context);
     final controller = context.read<BookingController>();
-    controller.completeOnlinePayment(
+    final messenger = ScaffoldMessenger.of(context);
+    Navigator.pop(context);
+    await controller.markPaymentPaid(
       bookingId: widget.booking.id,
       paymentMethod: payment.method == PaymentMethod.qris
           ? PaymentMethodType.qrisOtomatis
           : PaymentMethodType.virtualAccount,
       referenceCode: payment.id,
+      paidAt: payment.verifiedAt,
     );
-    ScaffoldMessenger.of(context).showSnackBar(
+    messenger.showSnackBar(
       SnackBar(
         backgroundColor: const Color(0xFF16A34A),
         behavior: SnackBarBehavior.floating,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
         content: Text(
-          'Pembayaran Rp ${_formatRupiah(payment.totalAmount)} berhasil diverifikasi otomatis!',
+          'Pembayaran Rp ${_formatRupiah(payment.totalAmount)} berhasil diverifikasi!',
           style: AppTypography.bodyStrong,
         ),
       ),
@@ -5935,6 +6061,8 @@ class _OnlinePaymentSheetModalState extends State<OnlinePaymentSheetModal>
       return;
     }
 
+    final bookingController = context.read<BookingController>();
+
     setState(() {
       _isSubmittingProof = true;
       _proofFeedbackMessage = null;
@@ -5943,20 +6071,33 @@ class _OnlinePaymentSheetModalState extends State<OnlinePaymentSheetModal>
 
     try {
       PaymentModel? currentPayment = _payment;
-      currentPayment ??= await _apiService.createPayment(
-        bookingId: widget.booking.id,
-        method: isQris ? PaymentMethod.qris : PaymentMethod.bankTransfer,
+      currentPayment ??= await _buatTagihanSesuaiMetode(
+        isQris ? PaymentMethod.qris : PaymentMethod.bankTransfer,
         notes: isQris
             ? 'Pembayaran QRIS Dinamis oleh $senderName'
             : 'Transfer via $_selectedBank oleh $senderName',
       );
+      if (currentPayment.isPaid) {
+        if (mounted) {
+          setState(() => _isSubmittingProof = false);
+        }
+        return;
+      }
 
       final uploadFile = _proofFile ??
           XFile.fromData(
             _proofBytes!,
             name: _proofFileName ?? 'bukti_pembayaran.jpg',
           );
-      final mediaId = await _apiService.uploadPaymentProofMedia(uploadFile);
+      final proofKey = '${uploadFile.name}|${_proofSizeBytes ?? 0}';
+      String mediaId;
+      if (_uploadedProofMediaId != null && _uploadedProofKey == proofKey) {
+        mediaId = _uploadedProofMediaId!;
+      } else {
+        mediaId = await _apiService.uploadPaymentProofMedia(uploadFile);
+        _uploadedProofMediaId = mediaId;
+        _uploadedProofKey = proofKey;
+      }
 
       final updatedPayment = await _apiService.uploadPaymentProof(
         paymentId: currentPayment.id,
@@ -5965,12 +6106,23 @@ class _OnlinePaymentSheetModalState extends State<OnlinePaymentSheetModal>
         bankName: isQris ? 'QRIS Dinamis' : _selectedBank,
       );
 
+      _uploadedProofMediaId = null;
+      _uploadedProofKey = null;
+
+      await bookingController.markPaymentPendingVerification(
+        bookingId: widget.booking.id,
+        paymentMethod: isQris
+            ? PaymentMethodType.qrisOtomatis
+            : PaymentMethodType.virtualAccount,
+        referenceCode: updatedPayment.id,
+      );
+
       if (mounted) {
         final pesanSukses = isQris
             ? 'Screenshot pembayaran QRIS berhasil dikirim. Menunggu verifikasi admin operasional.'
             : 'Bukti transfer berhasil dikirim. Menunggu verifikasi admin operasional.';
         setState(() {
-          _payment = updatedPayment;
+          _terapkanPayment(updatedPayment);
           _isProofUploaded = true;
           _isSubmittingProof = false;
           _proofFeedbackMessage = pesanSukses;
@@ -5992,29 +6144,22 @@ class _OnlinePaymentSheetModalState extends State<OnlinePaymentSheetModal>
       }
     } on SocketException {
       if (mounted) {
-        final pesanOffline = isQris
-            ? 'Mode Offline: Screenshot pembayaran dicatat dan akan diverifikasi saat online.'
-            : 'Mode Offline: Bukti transfer dicatat dan akan diverifikasi saat online.';
+        const pesanGagal =
+            'Tidak dapat terhubung ke server. Periksa koneksi internet Anda lalu coba kirim ulang bukti pembayaran.';
         setState(() {
-          _isProofUploaded = true;
+          _isProofUploaded = false;
           _isSubmittingProof = false;
-          _proofFeedbackMessage = pesanOffline;
-          _proofFeedbackIsError = false;
+          _proofFeedbackMessage = pesanGagal;
+          _proofFeedbackIsError = true;
         });
-        if (_payment != null) {
-          final mockOffline = _payment!.copyWith(
-            status: PaymentStatus.pendingVerification,
-          );
-          widget.onPaymentUpdated?.call(mockOffline);
-        }
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            backgroundColor: AppColors.primaryNavy,
+            backgroundColor: const Color(0xFFDC2626),
             behavior: SnackBarBehavior.floating,
             shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-            content: Text(
-              pesanOffline,
-              style: const TextStyle(fontFamily: 'Inter'),
+            content: const Text(
+              pesanGagal,
+              style: TextStyle(fontFamily: 'Inter'),
             ),
           ),
         );
@@ -6175,6 +6320,8 @@ class _OnlinePaymentSheetModalState extends State<OnlinePaymentSheetModal>
         _proofFile = file;
         _proofBytes = bytes;
         _proofSizeBytes = bytes.length;
+        _uploadedProofMediaId = null;
+        _uploadedProofKey = null;
         _proofFeedbackMessage = pesanDipilih;
         _proofFeedbackIsError = false;
       });
@@ -6707,6 +6854,156 @@ class _OnlinePaymentSheetModalState extends State<OnlinePaymentSheetModal>
   }
 
   Widget _buildQrisContent({bool isExpired = false}) {
+    final Widget qrisBody;
+    if (_isLoadingPayment || _isCreatingPayment) {
+      qrisBody = const Padding(
+        padding: EdgeInsets.symmetric(vertical: 32),
+        child: Column(
+          children: [
+            CircularProgressIndicator(strokeWidth: 2.5, color: AppColors.primaryNavy),
+            SizedBox(height: 12),
+            Text(
+              'Memuat kode QRIS dari server...',
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                fontSize: AppTypography.sizeCaption,
+                color: AppColors.textSecondary,
+                fontFamily: 'Inter',
+              ),
+            ),
+          ],
+        ),
+      );
+    } else if (_paymentLoadError != null) {
+      qrisBody = Padding(
+        padding: const EdgeInsets.symmetric(vertical: 16),
+        child: Column(
+          children: [
+            const Icon(Icons.cloud_off_rounded, size: 36, color: Color(0xFFDC2626)),
+            const SizedBox(height: 8),
+            Text(
+              _paymentLoadError!,
+              textAlign: TextAlign.center,
+              style: const TextStyle(
+                fontSize: AppTypography.sizeCaption,
+                color: AppColors.textSecondary,
+                fontFamily: 'Inter',
+                height: 1.4,
+              ),
+            ),
+            const SizedBox(height: 12),
+            OutlinedButton.icon(
+              onPressed: _initPayment,
+              icon: const Icon(Icons.refresh_rounded, size: 18),
+              label: const Text('Coba Lagi'),
+            ),
+          ],
+        ),
+      );
+    } else if (_qrisPayload.isNotEmpty) {
+      qrisBody = Column(
+        children: [
+          Container(
+            padding: const EdgeInsets.all(10),
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: const Color(0xFFE2E8F0)),
+            ),
+            child: RepaintBoundary(
+              child: QrImageView(
+                data: _qrisPayload,
+                version: QrVersions.auto,
+                size: 190.0,
+                backgroundColor: Colors.white,
+                eyeStyle: const QrEyeStyle(
+                  eyeShape: QrEyeShape.square,
+                  color: AppColors.primaryNavy,
+                ),
+                dataModuleStyle: const QrDataModuleStyle(
+                  dataModuleShape: QrDataModuleShape.square,
+                  color: AppColors.primaryNavy,
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(height: 12),
+          const Text(
+            'Pindai dengan m-banking atau e-wallet apa pun',
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              fontSize: AppTypography.sizeTiny,
+              fontWeight: FontWeight.w600,
+              color: AppColors.textPrimary,
+              fontFamily: 'Inter',
+            ),
+          ),
+          const SizedBox(height: 2),
+          const Text(
+            'Nominal sudah tercantum di dalam kode QR. Tidak perlu mengetik ulang.',
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              fontSize: AppTypography.sizeMicro,
+              color: AppColors.textMuted,
+              fontFamily: 'Inter',
+              height: 1.3,
+            ),
+          ),
+        ],
+      );
+    } else if (_payment?.method == PaymentMethod.bankTransfer) {
+      qrisBody = Padding(
+        padding: const EdgeInsets.symmetric(vertical: 16),
+        child: Column(
+          children: [
+            const Icon(Icons.account_balance_rounded, size: 32, color: AppColors.primaryNavy),
+            const SizedBox(height: 8),
+            const Text(
+              'Tagihan ini dibuat dengan metode Transfer Bank. Silakan lanjutkan pada tab Transfer Bank.',
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                fontSize: AppTypography.sizeCaption,
+                color: AppColors.textSecondary,
+                fontFamily: 'Inter',
+                height: 1.4,
+              ),
+            ),
+            const SizedBox(height: 12),
+            OutlinedButton(
+              onPressed: () => setState(() => _selectedTab = 1),
+              child: const Text('Buka Transfer Bank'),
+            ),
+          ],
+        ),
+      );
+    } else {
+      qrisBody = Padding(
+        padding: const EdgeInsets.symmetric(vertical: 16),
+        child: Column(
+          children: [
+            const Icon(Icons.qr_code_2_rounded, size: 42, color: AppColors.primaryNavy),
+            const SizedBox(height: 8),
+            const Text(
+              'Kode QRIS resmi dibuat dari server sesuai nominal tagihan Anda.',
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                fontSize: AppTypography.sizeCaption,
+                color: AppColors.textSecondary,
+                fontFamily: 'Inter',
+                height: 1.4,
+              ),
+            ),
+            const SizedBox(height: 12),
+            ElevatedButton.icon(
+              onPressed: _buatTagihanQris,
+              icon: const Icon(Icons.qr_code_rounded, size: 18),
+              label: const Text('Buat Kode QRIS'),
+            ),
+          ],
+        ),
+      );
+    }
+
     return Column(
       children: [
         Container(
@@ -6717,58 +7014,7 @@ class _OnlinePaymentSheetModalState extends State<OnlinePaymentSheetModal>
             borderRadius: BorderRadius.circular(14),
             border: Border.all(color: const Color(0xFFE2E8F0)),
           ),
-          child: Column(
-            children: [
-              Container(
-                padding: const EdgeInsets.all(10),
-                decoration: BoxDecoration(
-                  color: Colors.white,
-                  borderRadius: BorderRadius.circular(12),
-                  border: Border.all(color: const Color(0xFFE2E8F0)),
-                ),
-                child: RepaintBoundary(
-                  child: QrImageView(
-                    data: _qrisPayload.isNotEmpty
-                        ? _qrisPayload
-                        : PaymentModel.officialGopayQris,
-                    version: QrVersions.auto,
-                    size: 190.0,
-                    backgroundColor: Colors.white,
-                    eyeStyle: const QrEyeStyle(
-                      eyeShape: QrEyeShape.square,
-                      color: AppColors.primaryNavy,
-                    ),
-                    dataModuleStyle: const QrDataModuleStyle(
-                      dataModuleShape: QrDataModuleShape.square,
-                      color: AppColors.primaryNavy,
-                    ),
-                  ),
-                ),
-              ),
-              const SizedBox(height: 12),
-              const Text(
-                'Pindai dengan m-banking atau e-wallet apa pun',
-                textAlign: TextAlign.center,
-                style: TextStyle(
-                  fontSize: AppTypography.sizeTiny,
-                  fontWeight: FontWeight.w600,
-                  color: AppColors.textPrimary,
-                  fontFamily: 'Inter',
-                ),
-              ),
-              const SizedBox(height: 2),
-              const Text(
-                'Nominal sudah tercantum di dalam kode QR. Tidak perlu mengetik ulang.',
-                textAlign: TextAlign.center,
-                style: TextStyle(
-                  fontSize: AppTypography.sizeMicro,
-                  color: AppColors.textMuted,
-                  fontFamily: 'Inter',
-                  height: 1.3,
-                ),
-              ),
-            ],
-          ),
+          child: qrisBody,
         ),
         const SizedBox(height: 16),
         _buildPaymentProofUploadSection(),

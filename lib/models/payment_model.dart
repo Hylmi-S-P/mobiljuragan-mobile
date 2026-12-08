@@ -309,8 +309,7 @@ class PaymentModel {
   static const String officialGopayQris =
       '00020101021126610014COM.GO-JEK.WWW01189360091433744961360210G3744961360303UMI51440014ID.CO.QRIS.WWW0215ID10254456994790303UMI5204549953033605802ID5925HYLMI SHAFIY PRANAMA, Gro6010YOGYAKARTA61055517162070703A0163041261';
 
-  /// Generator QRIS Dinamis mandiri standar EMVCo (Injeksi Tag 54 & CRC-16 CCITT-FALSE)
-  /// Menjamin ketahanan offline saat server tidak dapat dijangkau
+  /// Generator QRIS Dinamis standar EMVCo (Injeksi/penggantian Tag 54 & CRC-16 CCITT-FALSE).
   static String generateDynamicQris(int amount, [String staticQris = officialGopayQris]) {
     final rounded = amount.round();
     if (rounded <= 0) return staticQris;
@@ -326,11 +325,16 @@ class PaymentModel {
       tags.add({'tag': tag, 'len': len, 'val': val});
       idx += 4 + len;
     }
+    if (tags.isEmpty) return '';
 
-    final cleanTags = tags.where((t) => t['tag'] != '63').toList();
+    final cleanTags = tags
+        .where((t) => t['tag'] != '63' && t['tag'] != '54')
+        .toList();
     final tag01Idx = cleanTags.indexWhere((t) => t['tag'] == '01');
     if (tag01Idx != -1) {
       cleanTags[tag01Idx] = {'tag': '01', 'len': 2, 'val': '12'};
+    } else {
+      cleanTags.insert(0, {'tag': '01', 'len': 2, 'val': '12'});
     }
 
     final amountStr = rounded.toString();
@@ -340,7 +344,12 @@ class PaymentModel {
     if (idx58 != -1) {
       cleanTags.insert(idx58, tag54);
     } else {
-      cleanTags.add(tag54);
+      final idx53 = cleanTags.indexWhere((t) => t['tag'] == '53');
+      if (idx53 != -1) {
+        cleanTags.insert(idx53 + 1, tag54);
+      } else {
+        cleanTags.add(tag54);
+      }
     }
 
     final sb = StringBuffer();
@@ -365,5 +374,21 @@ class PaymentModel {
     }
     final checksum = crc.toRadixString(16).toUpperCase().padLeft(4, '0');
     return '$payloadToSign$checksum';
+  }
+
+  /// Mengekstrak nominal (Tag 54) dari payload QRIS EMVCo bila ada.
+  static int? extractQrisAmount(String qrisString) {
+    int idx = 0;
+    while (idx + 4 <= qrisString.length) {
+      final tag = qrisString.substring(idx, idx + 2);
+      final len = int.tryParse(qrisString.substring(idx + 2, idx + 4));
+      if (len == null || idx + 4 + len > qrisString.length) break;
+      final val = qrisString.substring(idx + 4, idx + 4 + len);
+      if (tag == '54') {
+        return int.tryParse(val);
+      }
+      idx += 4 + len;
+    }
+    return null;
   }
 }

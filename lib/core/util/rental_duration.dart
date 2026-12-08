@@ -43,6 +43,55 @@ const int maxBookingAdvanceDays = 60;
 const int operationalStartMinutes = 6 * 60;
 const int operationalEndMinutes = 22 * 60;
 
+const Duration witOffset = Duration(hours: 9);
+
+/// Mengubah sebarang [DateTime] menjadi wall-clock Merauke WIT (UTC+9),
+/// bebas dari zona waktu sistem operasi perangkat (WIB/WITA/UTC).
+DateTime keWaktuWit(DateTime instant) {
+  final shifted = instant.toUtc().add(witOffset);
+  return DateTime(
+    shifted.year,
+    shifted.month,
+    shifted.day,
+    shifted.hour,
+    shifted.minute,
+    shifted.second,
+    shifted.millisecond,
+    shifted.microsecond,
+  );
+}
+
+/// Waktu saat ini menurut jam Merauke WIT (UTC+9) sebagai wall-clock [DateTime].
+DateTime sekarangWit([DateTime? now]) => keWaktuWit(now ?? DateTime.now());
+
+/// Mengubah wall-clock WIT (UTC+9) menjadi instant UTC agar aman dikirim ke
+/// validator Zod `z.string().datetime()` yang mewajibkan akhiran `Z`.
+DateTime witKeUtc(DateTime tanggalJamWit) {
+  if (tanggalJamWit.isUtc) return tanggalJamWit;
+  return DateTime.utc(
+    tanggalJamWit.year,
+    tanggalJamWit.month,
+    tanggalJamWit.day,
+    tanggalJamWit.hour,
+    tanggalJamWit.minute,
+    tanggalJamWit.second,
+    tanggalJamWit.millisecond,
+    tanggalJamWit.microsecond,
+  ).subtract(witOffset);
+}
+
+/// Memformat tanggal/jam menjadi string ISO 8601 eksplisit bertanda offset `+09:00`.
+String formatIsoWit(DateTime dt) {
+  final wit = dt.isUtc ? keWaktuWit(dt) : dt;
+  final y = wit.year.toString().padLeft(4, '0');
+  final m = wit.month.toString().padLeft(2, '0');
+  final d = wit.day.toString().padLeft(2, '0');
+  final hh = wit.hour.toString().padLeft(2, '0');
+  final mm = wit.minute.toString().padLeft(2, '0');
+  final ss = wit.second.toString().padLeft(2, '0');
+  return '$y-$m-${d}T$hh:$mm:$ss+09:00';
+}
+
 /// Membuang komponen jam sehingga hanya menyisakan tahun, bulan, dan tanggal.
 DateTime tanggalSaja(DateTime dt) => DateTime(dt.year, dt.month, dt.day);
 

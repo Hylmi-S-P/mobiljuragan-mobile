@@ -76,6 +76,9 @@ class AuthController extends ChangeNotifier {
   /// Menahan ketukan ganda pada tombol keluar.
   bool _isLoggingOut = false;
 
+  /// Penanda generasi sesi agar refresh profil asinkron yang terlambat tidak menimpa logout/akun baru.
+  int _generation = 0;
+
   /// Pesan satu kali ketika sesi diputus paksa oleh server (misal akun dinonaktifkan).
   String? _pesanSesiBerakhir;
 
@@ -258,6 +261,7 @@ class AuthController extends ChangeNotifier {
   /// tahu kalau permintaan belum terkirim. Dulu kegagalan ditelan diam-diam lalu
   /// diganti akun karangan di perangkat.
   Future<bool> sendOtp(String phone, {NiatOtp? niat}) async {
+    if (_isLoadingOtp) return false;
     _phoneNumber = phone;
     _hasLoginError = false;
     _errorMessage = null;
@@ -338,6 +342,7 @@ class AuthController extends ChangeNotifier {
       );
 
       if (user != null) {
+        _generation++;
         _currentUser = user;
         _profilUpdatedAt = user.updatedAt;
         _isLoggedIn = true;
@@ -391,6 +396,7 @@ class AuthController extends ChangeNotifier {
       );
 
       if (user != null) {
+        _generation++;
         _currentUser = user;
         _profilUpdatedAt = user.updatedAt;
         _isLoggedIn = true;
@@ -430,15 +436,27 @@ class AuthController extends ChangeNotifier {
   /// menghentikan seluruh rangkaian: token sudah hilang tetapi cache pesanan
   /// dan berkas unduhan tetap tertinggal, dan pengguna tidak pernah menerima
   /// pemberitahuan karena `notifyListeners()` ada di baris terakhir.
-  Future<void> logout() async {
+  Future<void> logout({
+    bool cabutDiServer = true,
+    String? ownerIdOverride,
+  }) async {
     // Ketukan ganda tidak boleh menjalankan dua rangkaian pembersihan sekaligus.
     if (_isLoggingOut) return;
     _isLoggingOut = true;
+    _generation++;
 
     /* Penanda ditulis sebelum langkah destruktif pertama. Bila aplikasi mati
        di antara baris ini dan penghapusan penanda, pembukaan berikutnya tahu
        bahwa pembersihan belum tuntas. */
     final storage = secureStorage;
+    String? ownerToWipe = ownerIdOverride ?? _currentUser?.id;
+    if (ownerToWipe == null) {
+      try {
+        ownerToWipe = await storage?.getUserId();
+      } catch (_) {}
+    }
+    ownerToWipe ??= bookingRepository?.activeUserId;
+
     try {
       await storage?.markWipePending();
     } catch (_) {
@@ -466,7 +484,10 @@ class AuthController extends ChangeNotifier {
       // Setiap langkah berdiri sendiri: kegagalan satu lapisan tidak boleh
       // membatalkan lapisan lain.
       await _langkahPembersihanBersama();
-      await _langkahPembersihanSesi();
+      await _langkahPembersihanSesi(
+        cabutDiServer: cabutDiServer,
+        ownerToWipe: ownerToWipe,
+      );
     } finally {
       try {
         await storage?.clearWipePending();
@@ -511,18 +532,16 @@ class AuthController extends ChangeNotifier {
   }
 
   /// Pembersihan data yang melekat pada akun yang sedang keluar.
-  Future<void> _langkahPembersihanSesi() async {
-    /* Token dicabut di server selagi bukti sesi masih tersimpan di perangkat.
-       `ApiClient` menyusun header Authorization dari secure storage, jadi
-       pencabutan wajib berjalan sebelum `clearAuth()` di bagian bawah. Dulu
-       logout hanya menghapus salinan lokal tanpa memberi tahu server, sehingga
-       token tetap sah sampai kedaluwarsa dan masih bisa dipakai memulihkan sesi
-       di perangkat bekas. Batas waktunya tiga detik dan kegagalannya diabaikan:
-       logout lokal tidak boleh gagal hanya karena jaringan sedang putus. */
-    try {
-      await repository?.cabutTokenDiServer();
-    } catch (_) {
-      // Server tidak terjangkau: token lokal tetap dihapus pada langkah terakhir.
+  Future<void> _langkahPembersihanSesi({
+    bool cabutDiServer = true,
+    String? ownerToWipe,
+  }) async {
+    if (cabutDiServer) {
+      try {
+        await repository?.cabutTokenDiServer();
+      } catch (_) {
+        // Server tidak terjangkau: token lokal tetap dihapus pada langkah terakhir.
+      }
     }
 
     // Jejak aktivitas pengguna di SharedPreferences.
@@ -532,18 +551,13 @@ class AuthController extends ChangeNotifier {
       // Preferensi tidak terbaca: lanjut ke lapisan berikutnya.
     }
 
-    /* Cache pesanan lokal. Server tetap sumber kebenaran; cache hanya salinan
-       untuk pemakaian offline, jadi seluruh isinya dibuang saat keluar akun.
-       Penghapusan dibatasi pada baris milik akun yang keluar: tabel yang sama
-       dipakai bersama tamu dan akun lain di perangkat ini, dan dulu seluruh
-       tabel dikosongkan sehingga riwayat akun lain ikut lenyap. */
     final bookingRepo = bookingRepository;
     if (bookingRepo != null) {
       try {
-        await bookingRepo.wipeOwnedRows(await bookingRepo.refreshSession());
+        final resolvedOwner = ownerToWipe ?? await bookingRepo.refreshSession();
+        await bookingRepo.wipeOwnedRows(resolvedOwner);
       } catch (_) {
-        // Cache pesanan gagal dihapus. Token dihapus pada langkah terakhir,
-        // sehingga jurnal pembersihan yang memastikan percobaan ulang.
+        // Cache pesanan gagal dihapus.
       }
     }
 
@@ -714,8 +728,10 @@ class AuthController extends ChangeNotifier {
   Future<void> segarkanProfil() async {
     final repo = repository;
     if (repo == null) return;
+    final gen = _generation;
     try {
       final user = await repo.restoreSession();
+      if (gen != _generation) return;
       if (user != null) {
         _currentUser = user;
         _profilUpdatedAt = user.updatedAt;
@@ -724,7 +740,7 @@ class AuthController extends ChangeNotifier {
       } else {
         if (_isLoggingOut) return;
         if (_isLoggedIn || _hasSecureToken) {
-          await logout();
+          await logout(cabutDiServer: false);
           return;
         }
         _currentUser = null;
@@ -734,10 +750,11 @@ class AuthController extends ChangeNotifier {
     } catch (_) {
       // Gagal jaringan: pertahankan data yang sudah tampil.
     }
+    if (gen != _generation) return;
     notifyListeners();
   }
 
-  /// Menangani penolakan sesi terpusat dari [ApiClient] (HTTP 401/403).
+  /// Menangani penolakan sesi terpusat dari [ApiClient] (HTTP 401/403 akun nonaktif).
   Future<void> tanganiSesiDitolak(
     int statusCode,
     String? errorCode,
@@ -756,7 +773,7 @@ class AuthController extends ChangeNotifier {
       _pesanSesiBerakhir = 'Sesi Anda telah berakhir. Silakan masuk kembali.';
     }
 
-    await logout();
+    await logout(cabutDiServer: false);
   }
 
   /// Memeriksa keabsahan sesi aktif secara ringan saat aplikasi kembali ke depan.
@@ -803,6 +820,7 @@ class AuthController extends ChangeNotifier {
       }
 
       _currentUser = user;
+      _generation++;
       _isLoggedIn = true;
       _hasSecureToken = true;
       _hasLoginError = false;
@@ -862,6 +880,7 @@ class AuthController extends ChangeNotifier {
       }
 
       _currentUser = user;
+      _generation++;
       _isLoggedIn = true;
       _hasSecureToken = true;
       _hasLoginError = false;
@@ -878,13 +897,27 @@ class AuthController extends ChangeNotifier {
 
   /// Mengeluarkan semua perangkat, termasuk perangkat ini.
   Future<void> keluarkanSemuaPerangkat() async {
+    String? ownerId = _currentUser?.id;
+    if (ownerId == null) {
+      try {
+        ownerId = await secureStorage?.getUserId();
+      } catch (_) {}
+    }
+    ownerId ??= bookingRepository?.activeUserId;
+
+    if (ownerId != null) {
+      try {
+        await bookingRepository?.wipeOwnedRows(ownerId);
+      } catch (_) {}
+    }
+
     final repo = repository;
     try {
       await repo?.logoutSemuaPerangkat();
     } catch (_) {
       // Tetap bersihkan sesi lokal walaupun server tidak terjangkau.
     }
-    await logout();
+    await logout(cabutDiServer: false, ownerIdOverride: ownerId);
   }
 
   void triggerErrorState([String? message]) {

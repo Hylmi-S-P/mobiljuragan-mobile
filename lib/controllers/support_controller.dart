@@ -71,6 +71,7 @@ class SupportController extends ChangeNotifier {
 
   /// Mengosongkan seluruh data tiket dan percakapan milik sesi pengguna saat logout.
   void clearSessionData() {
+    _generation++;
     berhentiSemuaDengarkan();
     _tickets.clear();
     _statusServer.clear();
@@ -299,9 +300,7 @@ class SupportController extends ChangeNotifier {
 
     try {
       final remoteFaqs = await _faqApiService.fetchFaqs();
-      if (remoteFaqs.isNotEmpty) {
-        _faqs = remoteFaqs;
-      }
+      _faqs = remoteFaqs;
     } catch (e) {
       // Offline resilience: tangkap galat jaringan secara aman,
       // pertahankan data fallback yang ada tanpa melempar exception/crash ke UI
@@ -600,55 +599,51 @@ class SupportController extends ChangeNotifier {
         ),
       );
     } finally {
-      _isAiThinking[ticketKey] = false;
-      notifyListeners();
+      if (gen == _generation) {
+        _isAiThinking[ticketKey] = false;
+        notifyListeners();
+      }
     }
   }
 
   /// Menutup tiket bantuan oleh pelanggan
   Future<bool> closeTicket(String ticketId) async {
     final ticketKey = 'ticket_$ticketId';
-
-    // Perbarui status lokal seketika
-    final idx = _tickets.indexWhere((t) => t.id == ticketId);
-    if (idx != -1) {
-      _tickets[idx] = _tickets[idx].copyWith(status: 'Ditutup');
-    }
-
-    /* Penanda ditutup dipasang lebih dulu, sebelum permintaan jaringan, supaya
-       kotak isian langsung terkunci dan pengguna tidak bisa mengirim pesan
-       susulan ke tiket yang sedang ia tutup sendiri. */
-    _tiketTertutup[ticketKey] = true;
-
-    // Tambahkan pesan konfirmasi penutupan sistem di percakapan
-    final currentList = _conversations.putIfAbsent(ticketKey, () => []);
-    currentList.add(
-      ChatMessageModel(
-        id: 'sys-close-${DateTime.now().millisecondsSinceEpoch}',
-        message: 'Tiket bantuan ini telah ditutup oleh pelanggan. Riwayat percakapan tersimpan sebagai arsip.',
-        timestamp: DateTime.now(),
-        isFromUser: false,
-        senderName: 'Sistem',
-        isAI: false,
-        conversationKey: ticketKey,
-      ),
-    );
-    notifyListeners();
+    final gen = _generation;
 
     try {
       final res = await _ticketApiService.closeTicket(ticketId);
-      if (res.isNotEmpty && res.containsKey('status')) {
-        final serverStatus = SupportTicketModel.parseStatus(
-          res['status']?.toString(),
+      if (gen != _generation || res.isEmpty) return false;
+
+      final serverStatus = res.containsKey('status')
+          ? SupportTicketModel.parseStatus(res['status']?.toString())
+          : 'Ditutup';
+
+      final updatedIdx = _tickets.indexWhere((t) => t.id == ticketId);
+      if (updatedIdx != -1) {
+        _tickets[updatedIdx] = _tickets[updatedIdx].copyWith(
+          status: serverStatus,
         );
-        final updatedIdx = _tickets.indexWhere((t) => t.id == ticketId);
-        if (updatedIdx != -1) {
-          _tickets[updatedIdx] = _tickets[updatedIdx].copyWith(
-            status: serverStatus,
-          );
-          notifyListeners();
-        }
       }
+
+      _tiketTertutup[ticketKey] = true;
+      _statusServer[ticketId] =
+          res['status']?.toString().toUpperCase() ?? 'CLOSED';
+
+      final currentList = _conversations.putIfAbsent(ticketKey, () => []);
+      currentList.add(
+        ChatMessageModel(
+          id: 'sys-close-${DateTime.now().millisecondsSinceEpoch}',
+          message:
+              'Tiket bantuan ini telah ditutup oleh pelanggan. Riwayat percakapan tersimpan sebagai arsip.',
+          timestamp: DateTime.now(),
+          isFromUser: false,
+          senderName: 'Sistem',
+          isAI: false,
+          conversationKey: ticketKey,
+        ),
+      );
+      notifyListeners();
       return true;
     } catch (_) {
       return false;
@@ -813,25 +808,29 @@ class SupportController extends ChangeNotifier {
   /// Dipisah dari [sendUserMessage] supaya pengiriman jaringan tidak menahan
   /// pembaruan antarmuka: pesan sudah tampil lebih dulu, lalu statusnya diperbaiki
   /// setelah server menjawab.
-  Future<void> _kirimPesanTiket({
+  Future<bool> _kirimPesanTiket({
     required String ticketId,
     required String pesan,
     required ChatMessageModel pesanLokal,
   }) async {
+    final gen = _generation;
     try {
       await _ticketApiService.addMessage(ticketId: ticketId, message: pesan);
+      return gen == _generation;
     } catch (_) {
+      if (gen != _generation) return false;
       final key = pesanLokal.conversationKey;
-      if (key == null) return;
+      if (key == null) return false;
 
       final daftar = _conversations[key];
-      if (daftar == null) return;
+      if (daftar == null) return false;
 
       final posisi = daftar.indexWhere((m) => m.id == pesanLokal.id);
-      if (posisi == -1) return;
+      if (posisi == -1) return false;
 
       daftar[posisi] = daftar[posisi].copyWith(isFailed: true);
       notifyListeners();
+      return false;
     }
   }
 
@@ -957,20 +956,22 @@ class SupportController extends ChangeNotifier {
     notifyListeners();
 
     try {
-      await _kirimPesanTiket(
+      final terkirim = await _kirimPesanTiket(
         ticketId: ticketId,
         pesan: pesan,
         pesanLokal: pesanLokal,
       );
-      if (gen != _generation) return;
+      if (!terkirim || gen != _generation) return;
       await _mintaBalasanAi(
         ticketId: ticketId,
         pesan: pesan,
         conversationKey: conversationKey,
       );
     } finally {
-      _isAiThinking[conversationKey] = false;
-      notifyListeners();
+      if (gen == _generation) {
+        _isAiThinking[conversationKey] = false;
+        notifyListeners();
+      }
     }
   }
 
@@ -1047,8 +1048,10 @@ class SupportController extends ChangeNotifier {
         notifyListeners();
       }
     } finally {
-      _isAiThinking[conversationKey] = false;
-      notifyListeners();
+      if (gen == _generation) {
+        _isAiThinking[conversationKey] = false;
+        notifyListeners();
+      }
     }
   }
 
@@ -1065,18 +1068,16 @@ class SupportController extends ChangeNotifier {
   /// lebih dulu, dan penanda lokal baru dipasang setelah server membalas berhasil.
   Future<bool> handoffToAdmin({String conversationKey = 'general'}) async {
     if (!conversationKey.startsWith('ticket_')) {
-      // Percakapan tanpa tiket belum punya wadah di backend. Penanda lokal tetap
-      // dipasang tanpa menampilkan pesan sistem otomatis ke percakapan.
-      _handoffStatus[conversationKey] = true;
-      notifyListeners();
-      return true;
+      return false;
     }
 
+    final gen = _generation;
     final ticketId = conversationKey.replaceFirst('ticket_', '');
     _handoffStatus[conversationKey] = true;
 
     try {
       final berhasil = await _ticketApiService.handover(ticketId: ticketId);
+      if (gen != _generation) return false;
 
       if (!berhasil) {
         _handoffStatus[conversationKey] = false;
@@ -1088,6 +1089,7 @@ class SupportController extends ChangeNotifier {
       notifyListeners();
       return true;
     } catch (_) {
+      if (gen != _generation) return false;
       _handoffStatus[conversationKey] = false;
       notifyListeners();
       return false;

@@ -112,14 +112,11 @@ void main() {
       expect(savedInDrift, isNotNull);
       expect(savedInDrift.vehicle.id, equals(vehicle.id));
 
-      // Verifikasi API client dipanggil
-      expect(fakeApi.createCount, equals(1));
-      expect(fakeApi.lastVehicleId, equals(vehicle.id));
-      expect(fakeApi.lastWithDriver, isTrue);
-      expect(fakeApi.lastEnd!.difference(fakeApi.lastStart!).inDays, equals(3));
+      // saveBooking hanya menyimpan cache Drift lokal, bukan antrean createBooking palsu.
+      expect(fakeApi.createCount, equals(0));
     });
 
-    test('saveBooking tetap menyimpan ke Drift SQLite saat backend offline (graceful resilience)', () async {
+    test('saveBooking tetap menyimpan ke Drift SQLite tanpa memanggil createBooking secara diam-diam', () async {
       final fakeApi = FakeBookingApiService(
         exceptionToThrow: ApiException('Koneksi terputus (Offline)', statusCode: 503),
       );
@@ -140,10 +137,10 @@ void main() {
         serviceFee: 25000,
       );
 
-      // Eksekusi saveBooking saat offline - tidak melempar crash
+      // Eksekusi saveBooking - hanya menyimpan cache lokal tanpa menyamar sebagai sync queue
       await repository.saveBooking(booking);
 
-      expect(fakeApi.createCount, equals(1));
+      expect(fakeApi.createCount, equals(0));
       final allBookings = await repository.getAllBookings();
       final savedInDrift = allBookings.firstWhere((b) => b.id == 'MBJ-2026-0044');
       expect(savedInDrift, isNotNull);

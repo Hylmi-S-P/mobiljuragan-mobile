@@ -164,7 +164,8 @@ class BookingModel {
       _paymentMethodType ?? PaymentMethodType.belumDipilih;
 
   bool get isDocumentRejected => documentStatus == 'REJECTED';
-  bool get isPaymentRejected => paymentStatus == 'REJECTED';
+  bool get isPaymentRejected =>
+      paymentStatus == 'FAILED' || paymentStatus == 'REJECTED';
 
   const BookingModel({
     required this.id,
@@ -446,12 +447,11 @@ class BookingModel {
   ) {
     final rawId =
         json['bookingCode']?.toString() ?? json['id']?.toString() ?? '';
-    final start =
-        DateTime.tryParse(json['startDateTime']?.toString() ?? '')?.toLocal() ??
-        DateTime.now();
+    final rawStart = DateTime.tryParse(json['startDateTime']?.toString() ?? '');
+    final start = rawStart != null ? keWaktuWit(rawStart) : sekarangWit();
+    final rawEnd = DateTime.tryParse(json['endDateTime']?.toString() ?? '');
     final end =
-        DateTime.tryParse(json['endDateTime']?.toString() ?? '')?.toLocal() ??
-        start.add(const Duration(days: 1));
+        rawEnd != null ? keWaktuWit(rawEnd) : start.add(const Duration(days: 1));
     final duration = hitungHariSewa(start, end);
     final withDriver = json['rentalType'] == 'WITH_DRIVER';
 

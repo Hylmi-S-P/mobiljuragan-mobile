@@ -485,44 +485,9 @@ class BookingRepository {
       if (pemilikLama != owner) return;
     }
 
-    final existing = await _bookingDao.getBookingById(
-      booking.id,
-      userId: owner,
-    );
-
     await _bookingDao.insertOrUpdateBooking(
       _ownedFor(booking.toCompanion(), owner),
     );
-
-    if (existing == null) {
-      if (_userId != owner) return;
-      try {
-        final start = booking.startDate;
-        final end = start.add(
-          Duration(days: booking.durationDays > 0 ? booking.durationDays : 1),
-        );
-        await _apiService.createBooking(
-          vehicleId: booking.vehicle.id,
-          startDateTime: start,
-          endDateTime: end,
-          withDriver: booking.withDriver,
-          pickupLocation: booking.pickupLocation,
-          customerRequest: booking.note,
-        );
-      } on ApiException catch (e) {
-        /* Server menolak pesanan ini (validasi, kuota, atau bentrok jadwal).
-           Baris lokalnya dibuang: pesanan yang tidak pernah ada di server tidak
-           bisa dibayar maupun dibatalkan, dan hanya membingungkan pelanggan.
-           Kegagalan jaringan tidak masuk ke sini — pesanan tetap disimpan untuk
-           dikirim ulang saat online. */
-        final kode = e.statusCode;
-        if (kode != null && kode >= 400 && kode < 500) {
-          await _bookingDao.deleteBookingById(booking.id, userId: owner);
-        }
-      } catch (_) {
-        // Offline-first fallback: pesanan tetap tersimpan di database SQLite lokal
-      }
-    }
   }
 
   /// Memperbarui status pesanan secara spesifik di Drift.
