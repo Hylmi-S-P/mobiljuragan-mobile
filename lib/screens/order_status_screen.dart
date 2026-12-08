@@ -5548,6 +5548,8 @@ class _OnlinePaymentSheetModalState extends State<OnlinePaymentSheetModal>
   int? _proofSizeBytes;
   bool _isSubmittingProof = false;
   bool _isProofUploaded = false;
+  String? _proofFeedbackMessage;
+  bool _proofFeedbackIsError = false;
 
   @override
   void initState() {
@@ -5897,11 +5899,16 @@ class _OnlinePaymentSheetModalState extends State<OnlinePaymentSheetModal>
     if (_isSubmittingProof) return;
     final isQris = _selectedTab == 0;
     if (_proofFile == null && _proofBytes == null) {
+      final pesan = isQris
+          ? 'Silakan lampirkan screenshot bukti pembayaran QRIS terlebih dahulu.'
+          : 'Silakan lampirkan foto struk transfer terlebih dahulu.';
+      setState(() {
+        _proofFeedbackMessage = pesan;
+        _proofFeedbackIsError = true;
+      });
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text(isQris
-              ? 'Silakan lampirkan screenshot bukti pembayaran QRIS terlebih dahulu.'
-              : 'Silakan lampirkan foto struk transfer terlebih dahulu.'),
+          content: Text(pesan),
           behavior: SnackBarBehavior.floating,
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
         ),
@@ -5911,11 +5918,16 @@ class _OnlinePaymentSheetModalState extends State<OnlinePaymentSheetModal>
 
     final senderName = _senderNameController.text.trim();
     if (senderName.isEmpty) {
+      final pesan = isQris
+          ? 'Silakan isi nama pemilik akun e-wallet / m-banking pengirim.'
+          : 'Silakan isi nama pemilik rekening pengirim.';
+      setState(() {
+        _proofFeedbackMessage = pesan;
+        _proofFeedbackIsError = true;
+      });
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text(isQris
-              ? 'Silakan isi nama pemilik akun e-wallet / m-banking pengirim.'
-              : 'Silakan isi nama pemilik rekening pengirim.'),
+          content: Text(pesan),
           behavior: SnackBarBehavior.floating,
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
         ),
@@ -5925,6 +5937,8 @@ class _OnlinePaymentSheetModalState extends State<OnlinePaymentSheetModal>
 
     setState(() {
       _isSubmittingProof = true;
+      _proofFeedbackMessage = null;
+      _proofFeedbackIsError = false;
     });
 
     try {
@@ -5952,10 +5966,15 @@ class _OnlinePaymentSheetModalState extends State<OnlinePaymentSheetModal>
       );
 
       if (mounted) {
+        final pesanSukses = isQris
+            ? 'Screenshot pembayaran QRIS berhasil dikirim. Menunggu verifikasi admin operasional.'
+            : 'Bukti transfer berhasil dikirim. Menunggu verifikasi admin operasional.';
         setState(() {
           _payment = updatedPayment;
           _isProofUploaded = true;
           _isSubmittingProof = false;
+          _proofFeedbackMessage = pesanSukses;
+          _proofFeedbackIsError = false;
         });
         widget.onPaymentUpdated?.call(updatedPayment);
 
@@ -5965,9 +5984,7 @@ class _OnlinePaymentSheetModalState extends State<OnlinePaymentSheetModal>
             behavior: SnackBarBehavior.floating,
             shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
             content: Text(
-              isQris
-                  ? 'Screenshot pembayaran QRIS berhasil dikirim. Menunggu verifikasi admin operasional.'
-                  : 'Bukti transfer berhasil dikirim. Menunggu verifikasi admin operasional.',
+              pesanSukses,
               style: const TextStyle(fontFamily: 'Inter'),
             ),
           ),
@@ -5975,9 +5992,14 @@ class _OnlinePaymentSheetModalState extends State<OnlinePaymentSheetModal>
       }
     } on SocketException {
       if (mounted) {
+        final pesanOffline = isQris
+            ? 'Mode Offline: Screenshot pembayaran dicatat dan akan diverifikasi saat online.'
+            : 'Mode Offline: Bukti transfer dicatat dan akan diverifikasi saat online.';
         setState(() {
           _isProofUploaded = true;
           _isSubmittingProof = false;
+          _proofFeedbackMessage = pesanOffline;
+          _proofFeedbackIsError = false;
         });
         if (_payment != null) {
           final mockOffline = _payment!.copyWith(
@@ -5991,9 +6013,7 @@ class _OnlinePaymentSheetModalState extends State<OnlinePaymentSheetModal>
             behavior: SnackBarBehavior.floating,
             shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
             content: Text(
-              isQris
-                  ? 'Mode Offline: Screenshot pembayaran dicatat dan akan diverifikasi saat online.'
-                  : 'Mode Offline: Bukti transfer dicatat dan akan diverifikasi saat online.',
+              pesanOffline,
               style: const TextStyle(fontFamily: 'Inter'),
             ),
           ),
@@ -6001,7 +6021,11 @@ class _OnlinePaymentSheetModalState extends State<OnlinePaymentSheetModal>
       }
     } on ApiException catch (e) {
       if (mounted) {
-        setState(() => _isSubmittingProof = false);
+        setState(() {
+          _isSubmittingProof = false;
+          _proofFeedbackMessage = e.message;
+          _proofFeedbackIsError = true;
+        });
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             behavior: SnackBarBehavior.floating,
@@ -6012,12 +6036,17 @@ class _OnlinePaymentSheetModalState extends State<OnlinePaymentSheetModal>
       }
     } catch (e) {
       if (mounted) {
-        setState(() => _isSubmittingProof = false);
+        final pesanGalat = PesanGalat.ramah('Bukti pembayaran gagal dikirim', galat: e);
+        setState(() {
+          _isSubmittingProof = false;
+          _proofFeedbackMessage = pesanGalat;
+          _proofFeedbackIsError = true;
+        });
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             behavior: SnackBarBehavior.floating,
             shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-            content: Text(PesanGalat.ramah('Bukti pembayaran gagal dikirim', galat: e), style: const TextStyle(fontFamily: 'Inter')),
+            content: Text(pesanGalat, style: const TextStyle(fontFamily: 'Inter')),
           ),
         );
       }
@@ -6122,9 +6151,14 @@ class _OnlinePaymentSheetModalState extends State<OnlinePaymentSheetModal>
       final bytes = await file.readAsBytes();
       if (!mounted) return;
       if (bytes.length > _maxProofBytes) {
+        const pesan = 'Ukuran gambar melebihi batas 5 MB. Pilih foto lain yang lebih kecil.';
+        setState(() {
+          _proofFeedbackMessage = pesan;
+          _proofFeedbackIsError = true;
+        });
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: const Text('Ukuran gambar melebihi batas 5 MB. Pilih foto lain yang lebih kecil.'),
+            content: const Text(pesan),
             behavior: SnackBarBehavior.floating,
             shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
             backgroundColor: const Color(0xFFDC2626),
@@ -6133,27 +6167,35 @@ class _OnlinePaymentSheetModalState extends State<OnlinePaymentSheetModal>
         return;
       }
 
+      final pesanDipilih = isQris
+          ? 'Screenshot pembayaran QRIS siap dikirim.'
+          : 'Foto struk transfer $_selectedBank siap dikirim.';
       setState(() {
         _proofFileName = file.name;
         _proofFile = file;
         _proofBytes = bytes;
         _proofSizeBytes = bytes.length;
+        _proofFeedbackMessage = pesanDipilih;
+        _proofFeedbackIsError = false;
       });
 
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text(isQris
-              ? 'Screenshot pembayaran QRIS dipilih.'
-              : 'Foto struk transfer $_selectedBank dipilih.'),
+          content: Text(pesanDipilih),
           behavior: SnackBarBehavior.floating,
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
         ),
       );
     } catch (e) {
       if (!mounted) return;
+      final pesanGalat = PesanGalat.ramah('Berkas tidak dapat dipilih', galat: e);
+      setState(() {
+        _proofFeedbackMessage = pesanGalat;
+        _proofFeedbackIsError = true;
+      });
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text(PesanGalat.ramah('Berkas tidak dapat dipilih', galat: e)),
+          content: Text(pesanGalat),
           behavior: SnackBarBehavior.floating,
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
           backgroundColor: const Color(0xFFDC2626),
@@ -6298,6 +6340,11 @@ class _OnlinePaymentSheetModalState extends State<OnlinePaymentSheetModal>
                 ),
               ),
 
+              if (_proofFeedbackMessage != null) ...[
+                const SizedBox(height: 10),
+                _buildProofFeedbackBanner(),
+              ],
+
               // Tombol kirim di luar area gulir supaya selalu terlihat tanpa
               // harus menggulir ke dasar sheet.
               if (!_isProofUploaded) ...[
@@ -6377,6 +6424,46 @@ class _OnlinePaymentSheetModalState extends State<OnlinePaymentSheetModal>
           child: _buildHeaderStatusChip(isExpired),
         ),
       ],
+    );
+  }
+
+  Widget _buildProofFeedbackBanner() {
+    final pesan = _proofFeedbackMessage;
+    if (pesan == null || pesan.isEmpty) return const SizedBox.shrink();
+    final isError = _proofFeedbackIsError;
+
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      decoration: BoxDecoration(
+        color: isError ? const Color(0xFFFEF2F2) : const Color(0xFFECFDF5),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(
+          color: isError ? const Color(0xFFFECACA) : const Color(0xFFA7F3D0),
+        ),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(
+            isError ? Icons.error_outline_rounded : Icons.check_circle_outline_rounded,
+            size: 16,
+            color: isError ? const Color(0xFFB91C1C) : const Color(0xFF047857),
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              pesan,
+              style: TextStyle(
+                fontSize: AppTypography.sizeCaption,
+                fontWeight: FontWeight.w600,
+                color: isError ? const Color(0xFFB91C1C) : const Color(0xFF047857),
+                fontFamily: 'Inter',
+              ),
+            ),
+          ),
+        ],
+      ),
     );
   }
 
@@ -6939,6 +7026,8 @@ class _OnlinePaymentSheetModalState extends State<OnlinePaymentSheetModal>
                 _proofFile = null;
                 _proofBytes = null;
                 _proofSizeBytes = null;
+                _proofFeedbackMessage = null;
+                _proofFeedbackIsError = false;
               });
             }
           : null,
