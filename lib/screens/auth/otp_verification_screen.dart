@@ -31,6 +31,7 @@ class _OtpVerificationScreenState extends State<OtpVerificationScreen> {
       List.generate(6, (_) => FocusNode());
 
   bool _isLoading = false;
+  bool _isResending = false;
   int _resendSeconds = 105; // 01:45 hitung mundur
   Timer? _resendTimer;
 
@@ -79,28 +80,38 @@ class _OtpVerificationScreenState extends State<OtpVerificationScreen> {
   }
 
   Future<void> _handleResendOtp() async {
-    if (_resendSeconds > 0) return;
-    _startCountdownTimer();
-    final auth = context.read<AuthController>();
-    final terkirim = await auth.sendOtp(
-      widget.phoneNumber,
-      niat: auth.activeOtpIntent,
-    );
+    if (_resendSeconds > 0 || _isResending) return;
+    setState(() => _isResending = true);
+    try {
+      final auth = context.read<AuthController>();
+      final terkirim = await auth.sendOtp(
+        widget.phoneNumber,
+        niat: auth.activeOtpIntent,
+      );
 
-    if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(
-          terkirim
-              ? 'Kode OTP baru telah dikirimkan ke WhatsApp ${widget.phoneNumber}.'
-              : (auth.errorMessage ?? 'Gagal mengirim ulang kode OTP. Silakan coba lagi.'),
+      if (!mounted) return;
+      if (terkirim) {
+        _startCountdownTimer();
+      }
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            terkirim
+                ? 'Kode OTP baru telah dikirimkan ke WhatsApp ${widget.phoneNumber}.'
+                : (auth.errorMessage ?? 'Gagal mengirim ulang kode OTP. Silakan coba lagi.'),
+          ),
+          backgroundColor: terkirim ? AppColors.primaryTeal : const Color(0xFFDC2626),
         ),
-        backgroundColor: terkirim ? AppColors.primaryTeal : const Color(0xFFDC2626),
-      ),
-    );
+      );
+    } finally {
+      if (mounted) {
+        setState(() => _isResending = false);
+      }
+    }
   }
 
   void _handleVerifyOtp() {
+    if (_isLoading) return;
     final code = _otpControllers.map((c) => c.text.trim()).join();
     if (code.length < 6) {
       ScaffoldMessenger.of(context).showSnackBar(

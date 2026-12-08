@@ -1,8 +1,10 @@
 import 'dart:typed_data';
 import 'package:http/http.dart' as http;
+import 'package:http_parser/http_parser.dart';
 import 'package:image_picker/image_picker.dart';
 import '../../core/constants/api_constants.dart';
 import '../../core/network/api_client.dart';
+import '../../core/util/berkas_unduhan.dart';
 import '../../models/booking_document_model.dart';
 
 /// Berkas dokumen resmi hasil unduhan.
@@ -98,7 +100,10 @@ class DocumentApiService {
         .firstMatch(header);
     if (utf8 != null) {
       try {
-        return Uri.decodeComponent(utf8.group(1)!.trim());
+        return BerkasUnduhan.sanitasiNamaBerkas(
+          Uri.decodeComponent(utf8.group(1)!.trim()),
+          cadangan: cadangan,
+        );
       } catch (_) {
         // Nama tidak bisa didekode; pakai cadangan.
       }
@@ -108,7 +113,9 @@ class DocumentApiService {
         RegExp(r'filename="?([^";]+)"?', caseSensitive: false).firstMatch(header);
     if (biasa != null) {
       final nama = biasa.group(1)!.trim();
-      if (nama.isNotEmpty) return nama;
+      if (nama.isNotEmpty) {
+        return BerkasUnduhan.sanitasiNamaBerkas(nama, cadangan: cadangan);
+      }
     }
 
     return cadangan;
@@ -129,6 +136,20 @@ class DocumentApiService {
     return null;
   }
 
+  MediaType _resolveImageMediaType(XFile file, String filename) {
+    final mime = file.mimeType?.trim().toLowerCase();
+    if (mime == 'image/png') return MediaType('image', 'png');
+    if (mime == 'image/webp') return MediaType('image', 'webp');
+    if (mime == 'image/jpeg' || mime == 'image/jpg') {
+      return MediaType('image', 'jpeg');
+    }
+
+    final lower = filename.toLowerCase();
+    if (lower.endsWith('.png')) return MediaType('image', 'png');
+    if (lower.endsWith('.webp')) return MediaType('image', 'webp');
+    return MediaType('image', 'jpeg');
+  }
+
   /// Mengunggah dokumen persyaratan sewa lepas kunci sebagai multipart.
   ///
   /// Berkas dikirim apa adanya (JPG/PNG/WebP). Server yang memvalidasi isi,
@@ -147,10 +168,12 @@ class DocumentApiService {
       /* Dikirim dari byte, bukan path: berkas hasil kamera bisa berada di cache
          sementara, dan `XFile.fromData` (dipakai pengujian) tidak punya path. */
       final bytes = await file.readAsBytes();
+      final filename = file.name.isEmpty ? '$field.jpg' : file.name;
       files[field] = http.MultipartFile.fromBytes(
         field,
         bytes,
-        filename: file.name.isEmpty ? '$field.jpg' : file.name,
+        filename: filename,
+        contentType: _resolveImageMediaType(file, filename),
       );
     }
 

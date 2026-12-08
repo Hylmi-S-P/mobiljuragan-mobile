@@ -15,6 +15,7 @@ class AiChatApiService {
     try {
       final response = await _client.post(
         ApiConstants.aiChatEndpoint,
+        requiresAuth: true,
         body: {
           'message': message,
           if (history != null && history.isNotEmpty) 'history': history,

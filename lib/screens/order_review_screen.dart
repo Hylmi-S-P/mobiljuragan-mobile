@@ -22,6 +22,7 @@ import '../data/remote/document_api_service.dart';
 import '../core/util/berkas_unduhan.dart';
 import '../core/util/pesan_galat.dart';
 import '../core/util/format_tanggal.dart';
+import '../core/util/rental_duration.dart';
 
 /// Layar peninjauan pesanan (Frame 06)
 /// Menampilkan 3 kartu ringkasan pesanan dengan tombol Ubah dan rincian tarif resmi
@@ -41,6 +42,7 @@ class OrderReviewScreen extends StatefulWidget {
 class _OrderReviewScreenState extends State<OrderReviewScreen> {
   late DocumentApiService _documentApiService;
   bool _serviceInitialized = false;
+  bool _isSubmittingOrder = false;
   late final TapGestureRecognizer _toggleAgreementRecognizer;
   late final TapGestureRecognizer _termsTapRecognizer;
 
@@ -684,7 +686,7 @@ class _OrderReviewScreenState extends State<OrderReviewScreen> {
   /* Tombol kirim menyebut jam pasti, bukan "2 jam" yang harus dihitung sendiri
      oleh pelanggan. Jam batal mengikuti tenggat yang nanti dipakai server. */
   String _labelTenggatKirim() {
-    final batas = DateTime.now().add(const Duration(hours: 2));
+    final batas = sekarangWit().add(const Duration(hours: 2));
     final jam = batas.hour.toString().padLeft(2, '0');
     final menit = batas.minute.toString().padLeft(2, '0');
     return 'Dokumen dikunci 2 jam setelah pengajuan (sekitar pukul $jam.$menit WIT)';
@@ -695,12 +697,14 @@ class _OrderReviewScreenState extends State<OrderReviewScreen> {
     BookingController booking,
     VehicleModel vehicle,
   ) async {
+    if (_isSubmittingOrder) return;
     final auth = context.read<AuthController>();
     if (!auth.isLoggedIn) {
       _showLoginRequiredSheet(context, auth, booking, vehicle);
       return;
     }
 
+    _isSubmittingOrder = true;
     showDialog(
       context: context,
       barrierDismissible: false,
@@ -752,6 +756,8 @@ class _OrderReviewScreenState extends State<OrderReviewScreen> {
           ),
         ),
       );
+    } finally {
+      _isSubmittingOrder = false;
     }
   }
 

@@ -269,7 +269,9 @@ class ApiClient {
         }
       }
 
-      if (requiresAuth && (response.statusCode == 401 || response.statusCode == 403)) {
+      if (requiresAuth &&
+          (response.statusCode == 401 ||
+              (response.statusCode == 403 && errorCode == 'ACCOUNT_INACTIVE'))) {
         _laporTidakBerwenang(
           statusCode: response.statusCode,
           errorCode: errorCode,

@@ -138,8 +138,8 @@ class VehicleModel {
     int rate = 400000;
     if (apiPrice != null) {
       rate = (apiPrice is num)
-          ? apiPrice.toInt()
-          : (int.tryParse(apiPrice.toString()) ?? 400000);
+          ? apiPrice.round()
+          : (num.tryParse(apiPrice.toString().trim())?.round() ?? 400000);
     } else {
       final upName = rawName.toUpperCase();
       if (upName.contains('FORTUNER')) {
@@ -231,12 +231,12 @@ class VehicleModel {
     final VehicleAvailability availability;
     if (opStatus == 'IN_SERVICE') {
       availability = VehicleAvailability.pemeriksaan;
-    } else if (opStatus == 'BOOKED' || hasActiveBooking) {
-      availability = VehicleAvailability.disewa;
     } else if (opStatus == 'MAINTENANCE') {
       availability = VehicleAvailability.perawatan;
     } else if (opStatus == 'UNAVAILABLE') {
       availability = VehicleAvailability.tidakTersedia;
+    } else if (opStatus == 'BOOKED' || hasActiveBooking) {
+      availability = VehicleAvailability.disewa;
     } else {
       availability = VehicleAvailability.tersedia;
     }

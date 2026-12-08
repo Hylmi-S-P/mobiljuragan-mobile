@@ -29,6 +29,29 @@ class BerkasUnduhan {
   ///
   /// Mengembalikan path berkas yang tertulis. Melempar galat bila penulisan
   /// gagal, supaya pemanggil bisa menampilkan pesan yang jujur kepada pengguna.
+  /// Membersihkan nama berkas dari header server agar tidak bisa keluar dari direktori unduhan.
+  static String sanitasiNamaBerkas(
+    String mentah, {
+    String cadangan = 'dokumen.pdf',
+  }) {
+    var bersih = mentah.trim();
+    if (bersih.isNotEmpty) {
+      final segmen = bersih.split(RegExp(r'[/\\]')).where((s) => s.isNotEmpty);
+      bersih = segmen.isNotEmpty ? segmen.last : '';
+    }
+    bersih = bersih
+        .replaceAll('..', '')
+        .replaceAll(RegExp(r'[\x00-\x1F\x7F]'), '')
+        .replaceAll(RegExp(r'[<>:"|?*/\\]'), '_')
+        .trim()
+        .replaceAll(RegExp(r'^\.+|\.+$'), '');
+
+    if (bersih.isEmpty || bersih == '.' || bersih == '..') {
+      return cadangan;
+    }
+    return bersih;
+  }
+
   static Future<String> simpanDanBagikan({
     required Uint8List isi,
     required String namaBerkas,
@@ -37,7 +60,13 @@ class BerkasUnduhan {
     String? teks,
   }) async {
     final folder = await getTemporaryDirectory();
-    final berkas = File('${folder.path}/$namaBerkas');
+    final namaAman = sanitasiNamaBerkas(namaBerkas);
+    final berkas = File('${folder.path}${Platform.pathSeparator}$namaAman');
+    final baseFolder = folder.absolute.path;
+    final targetPath = berkas.absolute.path;
+    if (!targetPath.startsWith('$baseFolder${Platform.pathSeparator}')) {
+      throw ArgumentError('Nama berkas tidak valid.');
+    }
 
     await berkas.writeAsBytes(isi, flush: true);
 
