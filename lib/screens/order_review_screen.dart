@@ -812,7 +812,7 @@ class _OrderReviewScreenState extends State<OrderReviewScreen> {
               },
               icon: const Icon(Icons.lock_open_rounded, size: 18),
               label: const Text(
-                'Masuk via WhatsApp & OTP',
+                'Masuk ke Akun',
                 style: AppTypography.cardTitle,
               ),
               style: ElevatedButton.styleFrom(
