@@ -1,4 +1,5 @@
 import 'package:http/http.dart' as http;
+import 'package:http_parser/http_parser.dart';
 import 'package:image_picker/image_picker.dart';
 
 import '../constants/api_constants.dart';
@@ -73,6 +74,20 @@ class PaymentApiService {
     }
   }
 
+  MediaType _resolveImageMediaType(XFile file, String filename) {
+    final mime = file.mimeType?.trim().toLowerCase();
+    if (mime == 'image/png') return MediaType('image', 'png');
+    if (mime == 'image/webp') return MediaType('image', 'webp');
+    if (mime == 'image/jpeg' || mime == 'image/jpg') {
+      return MediaType('image', 'jpeg');
+    }
+
+    final lower = filename.toLowerCase();
+    if (lower.endsWith('.png')) return MediaType('image', 'png');
+    if (lower.endsWith('.webp')) return MediaType('image', 'webp');
+    return MediaType('image', 'jpeg');
+  }
+
   /// Mengunggah foto bukti transfer ke `/api/v1/media` sebagai multipart dan
   /// mengembalikan ID media yang siap dikirim ke endpoint bukti pembayaran.
   Future<String> uploadPaymentProofMedia(XFile file) async {
@@ -82,6 +97,7 @@ class PaymentApiService {
       'file',
       bytes,
       filename: filename,
+      contentType: _resolveImageMediaType(file, filename),
     );
 
     final response = await _client.postMultipart(

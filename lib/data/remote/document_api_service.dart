@@ -1,5 +1,6 @@
 import 'dart:typed_data';
 import 'package:http/http.dart' as http;
+import 'package:http_parser/http_parser.dart';
 import 'package:image_picker/image_picker.dart';
 import '../../core/constants/api_constants.dart';
 import '../../core/network/api_client.dart';
@@ -129,6 +130,20 @@ class DocumentApiService {
     return null;
   }
 
+  MediaType _resolveImageMediaType(XFile file, String filename) {
+    final mime = file.mimeType?.trim().toLowerCase();
+    if (mime == 'image/png') return MediaType('image', 'png');
+    if (mime == 'image/webp') return MediaType('image', 'webp');
+    if (mime == 'image/jpeg' || mime == 'image/jpg') {
+      return MediaType('image', 'jpeg');
+    }
+
+    final lower = filename.toLowerCase();
+    if (lower.endsWith('.png')) return MediaType('image', 'png');
+    if (lower.endsWith('.webp')) return MediaType('image', 'webp');
+    return MediaType('image', 'jpeg');
+  }
+
   /// Mengunggah dokumen persyaratan sewa lepas kunci sebagai multipart.
   ///
   /// Berkas dikirim apa adanya (JPG/PNG/WebP). Server yang memvalidasi isi,
@@ -147,10 +162,12 @@ class DocumentApiService {
       /* Dikirim dari byte, bukan path: berkas hasil kamera bisa berada di cache
          sementara, dan `XFile.fromData` (dipakai pengujian) tidak punya path. */
       final bytes = await file.readAsBytes();
+      final filename = file.name.isEmpty ? '$field.jpg' : file.name;
       files[field] = http.MultipartFile.fromBytes(
         field,
         bytes,
-        filename: file.name.isEmpty ? '$field.jpg' : file.name,
+        filename: filename,
+        contentType: _resolveImageMediaType(file, filename),
       );
     }
 
