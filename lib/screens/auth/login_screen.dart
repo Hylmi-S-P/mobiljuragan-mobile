@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
+import 'package:url_launcher/url_launcher.dart';
 import '../../controllers/auth_controller.dart';
 import '../../theme/app_colors.dart';
 import 'login_method_screen.dart';
@@ -10,10 +11,12 @@ import '../../theme/app_typography.dart';
 /// Desain kanvas putih minimalis, tanpa kartu berulang (Box-in-a-Box)
 class LoginScreen extends StatefulWidget {
   final VoidCallback? onSuccess;
+  final Future<bool> Function(Uri uri)? onLaunchUrl;
 
   const LoginScreen({
     super.key,
     this.onSuccess,
+    this.onLaunchUrl,
   });
 
   @override
@@ -21,6 +24,14 @@ class LoginScreen extends StatefulWidget {
 }
 
 class _LoginScreenState extends State<LoginScreen> {
+  static const String _csWhatsappDisplay = '+62 819-1977-5940';
+  static final Uri _csWhatsappAppUri = Uri.parse(
+    'whatsapp://send?phone=6281919775940',
+  );
+  static final Uri _csWhatsappWebUri = Uri.parse(
+    'https://wa.me/6281919775940',
+  );
+
   final _formKey = GlobalKey<FormState>();
   final TextEditingController _phoneController = TextEditingController();
 
@@ -60,125 +71,160 @@ class _LoginScreenState extends State<LoginScreen> {
     );
   }
 
+  Future<bool> _cobaBukaUri(Uri uri) async {
+    try {
+      if (widget.onLaunchUrl != null) {
+        return await widget.onLaunchUrl!(uri);
+      }
+      return await launchUrl(uri, mode: LaunchMode.externalApplication);
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<void> _bukaWhatsappCs(BuildContext sheetContext) async {
+    final messenger = ScaffoldMessenger.of(context);
+    Navigator.of(sheetContext).pop();
+
+    final diluncurkan = await _cobaBukaUri(_csWhatsappAppUri) ||
+        await _cobaBukaUri(_csWhatsappWebUri);
+
+    if (!mounted || diluncurkan) return;
+
+    messenger.hideCurrentSnackBar();
+    messenger.showSnackBar(
+      const SnackBar(
+        content: Text(
+          'Tidak dapat membuka WhatsApp. Hubungi CS di $_csWhatsappDisplay.',
+        ),
+        backgroundColor: Color(0xFFDC2626),
+      ),
+    );
+  }
+
   void _showSupportDialog() {
     showModalBottomSheet(
       context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
       backgroundColor: Colors.transparent,
       builder: (ctx) {
         return Container(
-          padding: const EdgeInsets.all(22),
+          constraints: BoxConstraints(
+            maxHeight: MediaQuery.sizeOf(ctx).height * 0.85,
+          ),
           decoration: const BoxDecoration(
             color: Colors.white,
             borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
           ),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Center(
-                child: Container(
-                  width: 36,
-                  height: 4,
-                  decoration: BoxDecoration(
-                    color: AppColors.borderMedium,
-                    borderRadius: BorderRadius.circular(2),
-                  ),
-                ),
-              ),
-              const SizedBox(height: 18),
-              const Row(
+          child: SafeArea(
+            top: false,
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.all(22),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Icon(Icons.headset_mic_rounded, color: AppColors.primaryNavy, size: 22),
-                  SizedBox(width: 10),
-                  Text(
-                    'Pusat Bantuan CS Merauke',
+                  Center(
+                    child: Container(
+                      width: 36,
+                      height: 4,
+                      decoration: BoxDecoration(
+                        color: AppColors.borderMedium,
+                        borderRadius: BorderRadius.circular(2),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 18),
+                  const Row(
+                    children: [
+                      Icon(Icons.headset_mic_rounded, color: AppColors.primaryNavy, size: 22),
+                      SizedBox(width: 10),
+                      Expanded(
+                        child: Text(
+                          'Pusat Bantuan CS Merauke',
+                          style: TextStyle(
+                            fontSize: AppTypography.sizeHeading,
+                            fontWeight: FontWeight.w700,
+                            color: AppColors.primaryNavy,
+                            fontFamily: 'Inter',
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 12),
+                  const Text(
+                    'Mengalami kendala saat masuk akun rental? Layanan pelanggan CV. Mobil Juragan Merauke siap membantu pada jam operasional (06.00 - 22.00 WIT).',
                     style: TextStyle(
-                      fontSize: AppTypography.sizeHeading,
-                      fontWeight: FontWeight.w700,
-                      color: AppColors.primaryNavy,
+                      fontSize: AppTypography.sizeBodyLarge,
+                      color: AppColors.textSecondary,
+                      height: 1.45,
                       fontFamily: 'Inter',
                     ),
                   ),
-                ],
-              ),
-              const SizedBox(height: 12),
-              const Text(
-                'Mengalami kendala saat masuk akun rental? Layanan pelanggan CV. Mobil Juragan Merauke siap membantu pada jam operasional (06.00 : 22.00 WIT).',
-                style: TextStyle(
-                  fontSize: AppTypography.sizeBodyLarge,
-                  color: AppColors.textSecondary,
-                  height: 1.45,
-                  fontFamily: 'Inter',
-                ),
-              ),
-              const SizedBox(height: 16),
-              Container(
-                padding: const EdgeInsets.all(14),
-                decoration: BoxDecoration(
-                  color: const Color(0xFFEFF6FF),
-                  borderRadius: BorderRadius.circular(12),
-                  border: Border.all(color: const Color(0xFFBFDBFE)),
-                ),
-                child: const Row(
-                  children: [
-                    Icon(Icons.chat_outlined, color: Color(0xFF2563EB), size: 20),
-                    SizedBox(width: 10),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            'WhatsApp Resmi Layanan CS',
-                            style: TextStyle(
-                              fontSize: AppTypography.sizeCaption,
-                              color: AppColors.textSecondary,
-                              fontFamily: 'Inter',
-                            ),
+                  const SizedBox(height: 16),
+                  Container(
+                    padding: const EdgeInsets.all(14),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFEFF6FF),
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: const Color(0xFFBFDBFE)),
+                    ),
+                    child: const Row(
+                      children: [
+                        Icon(Icons.chat_outlined, color: Color(0xFF2563EB), size: 20),
+                        SizedBox(width: 10),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                'WhatsApp Resmi Layanan CS',
+                                style: TextStyle(
+                                  fontSize: AppTypography.sizeCaption,
+                                  color: AppColors.textSecondary,
+                                  fontFamily: 'Inter',
+                                ),
+                              ),
+                              Text(
+                                _csWhatsappDisplay,
+                                style: TextStyle(
+                                  fontSize: AppTypography.sizeTitle,
+                                  fontWeight: FontWeight.w700,
+                                  color: AppColors.primaryNavy,
+                                  fontFamily: 'Inter',
+                                ),
+                              ),
+                            ],
                           ),
-                          Text(
-                            '+62 812-4800-9921',
-                            style: TextStyle(
-                              fontSize: AppTypography.sizeTitle,
-                              fontWeight: FontWeight.w700,
-                              color: AppColors.primaryNavy,
-                              fontFamily: 'Inter',
-                            ),
-                          ),
-                        ],
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+                  SizedBox(
+                    width: double.infinity,
+                    height: (48 * MediaQuery.textScalerOf(ctx).scale(1)).clamp(48.0, 96.0),
+                    child: ElevatedButton.icon(
+                      onPressed: () => _bukaWhatsappCs(ctx),
+                      icon: const Icon(Icons.send_rounded, size: 16),
+                      label: const Text(
+                        'Hubungi via WhatsApp',
+                        style: TextStyle(fontWeight: FontWeight.w700, fontFamily: 'Inter'),
+                      ),
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: const Color(0xFF16A34A),
+                        foregroundColor: Colors.white,
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                        elevation: 0,
                       ),
                     ),
-                  ],
-                ),
-              ),
-              const SizedBox(height: 16),
-              SizedBox(
-                width: double.infinity,
-                height: 48,
-                child: ElevatedButton.icon(
-                  onPressed: () {
-                    Navigator.of(ctx).pop();
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      const SnackBar(
-                        content: Text('Menghubungkan ke layanan CS WhatsApp Merauke (+62 812-4800-9921)...'),
-                        backgroundColor: Color(0xFF16A34A),
-                      ),
-                    );
-                  },
-                  icon: const Icon(Icons.send_rounded, size: 16),
-                  label: const Text(
-                    'Hubungi via WhatsApp',
-                    style: TextStyle(fontWeight: FontWeight.w700, fontFamily: 'Inter'),
                   ),
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: const Color(0xFF16A34A),
-                    foregroundColor: Colors.white,
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-                    elevation: 0,
-                  ),
-                ),
+                  const SizedBox(height: 8),
+                ],
               ),
-              const SizedBox(height: 8),
-            ],
+            ),
           ),
         );
       },
@@ -294,7 +340,7 @@ class _LoginScreenState extends State<LoginScreen> {
         ),
         const SizedBox(height: 8),
         const Text(
-          'Masukkan nomor WhatsApp Anda yang terdaftar untuk menerima kode masuk (OTP).',
+          'Masukkan nomor WhatsApp Anda yang terdaftar untuk memilih cara masuk.',
           style: TextStyle(
             fontSize: AppTypography.sizeBodyLarge,
             color: AppColors.textSecondary,
@@ -502,31 +548,39 @@ class _LoginScreenState extends State<LoginScreen> {
       child: Row(
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
-          const Text(
-            'Kendala saat masuk akun?',
-            style: TextStyle(
-              fontSize: AppTypography.sizeCaption,
-              color: AppColors.textSecondary,
-              fontFamily: 'Inter',
+          const Expanded(
+            child: Text(
+              'Kendala saat masuk akun?',
+              style: TextStyle(
+                fontSize: AppTypography.sizeCaption,
+                color: AppColors.textSecondary,
+                fontFamily: 'Inter',
+              ),
             ),
           ),
           InkWell(
             onTap: _showSupportDialog,
-            child: const Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text(
-                  'Hubungi CS',
-                  style: TextStyle(
-                    fontSize: AppTypography.sizeCaption,
-                    fontWeight: FontWeight.w700,
-                    color: AppColors.primaryTeal,
-                    fontFamily: 'Inter',
+            borderRadius: BorderRadius.circular(8),
+            child: Container(
+              constraints: const BoxConstraints(minHeight: 44),
+              padding: const EdgeInsets.symmetric(horizontal: 4),
+              alignment: Alignment.centerRight,
+              child: const Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    'Hubungi CS',
+                    style: TextStyle(
+                      fontSize: AppTypography.sizeCaption,
+                      fontWeight: FontWeight.w700,
+                      color: AppColors.primaryTeal,
+                      fontFamily: 'Inter',
+                    ),
                   ),
-                ),
-                SizedBox(width: 2),
-                Icon(Icons.chevron_right_rounded, size: 16, color: AppColors.primaryTeal),
-              ],
+                  SizedBox(width: 2),
+                  Icon(Icons.chevron_right_rounded, size: 16, color: AppColors.primaryTeal),
+                ],
+              ),
             ),
           ),
         ],
