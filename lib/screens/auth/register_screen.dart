@@ -92,6 +92,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
 
 
   void _handleContinueToOtp() async {
+    if (_isLoading) return;
     if (!_formKey.currentState!.validate()) {
       return;
     }

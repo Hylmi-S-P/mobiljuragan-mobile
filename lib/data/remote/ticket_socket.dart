@@ -112,6 +112,7 @@ class TicketSocket {
 
     try {
       final token = await _secureStorage.getAccessToken();
+      if (_dihentikan) return;
       if (token == null || token.isEmpty) {
         onError?.call('Sesi tidak ditemukan. Silakan masuk kembali.');
         return;

@@ -61,12 +61,12 @@ void main() {
       expect(find.text('Bayar di Tempat'), findsNothing);
     });
 
-    testWidgets('Merender kode QR pada tab QRIS tanpa jargon teknis', (tester) async {
+    testWidgets('Tab QRIS menunggu tagihan server tanpa QRIS dummy lokal maupun jargon teknis', (tester) async {
       await tester.pumpWidget(createTestWidget(booking: testBooking));
       await tester.pump();
 
-      expect(find.byType(QrImageView), findsOneWidget);
-      expect(find.textContaining('Pindai dengan m-banking'), findsOneWidget);
+      expect(find.byType(QrImageView), findsNothing);
+      expect(find.text('Memuat kode QRIS dari server...'), findsOneWidget);
       // String payload QRIS adalah urusan teknis, bukan untuk penyewa.
       expect(find.text('Salin String QRIS'), findsNothing);
       expect(find.text('QRIS Dinamis'), findsNothing);
@@ -88,7 +88,7 @@ void main() {
 
       // Salin nominal lewat ikon di kartu tagihan.
       await tester.ensureVisible(find.byIcon(Icons.copy_rounded));
-      await tester.pumpAndSettle();
+      await tester.pump();
       await tester.tap(find.byIcon(Icons.copy_rounded));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 500));

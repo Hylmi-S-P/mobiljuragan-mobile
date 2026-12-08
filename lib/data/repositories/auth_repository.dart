@@ -218,9 +218,25 @@ class AuthRepository {
     }
   }
 
+  Future<bool> _punyaTokenUntukDicabut() async {
+    try {
+      final token = await _secureStorage.getAccessToken();
+      if (token != null && token.isNotEmpty) return true;
+    } catch (_) {
+      // Storage channel belum siap atau kelas uji hanya menimpa hasValidToken().
+    }
+    try {
+      return await _secureStorage.hasValidToken();
+    } catch (_) {
+      return false;
+    }
+  }
+
   /// Mengeluarkan semua perangkat, lalu membersihkan sesi di perangkat ini.
   Future<void> logoutSemuaPerangkat() async {
-    await _apiService.logoutSemuaPerangkat();
+    if (await _punyaTokenUntukDicabut()) {
+      await _apiService.logoutSemuaPerangkat();
+    }
     await _secureStorage.clearAuth();
   }
 
@@ -257,6 +273,7 @@ class AuthRepository {
     Duration batasWaktu = const Duration(seconds: 3),
   }) async {
     try {
+      if (!await _punyaTokenUntukDicabut()) return false;
       await _apiService.logoutSemuaPerangkat().timeout(batasWaktu);
       return true;
     } catch (_) {

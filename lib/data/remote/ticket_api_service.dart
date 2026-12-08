@@ -129,18 +129,14 @@ class TicketApiService {
 
   /// Menutup tiket bantuan oleh pelanggan
   Future<Map<String, dynamic>> closeTicket(String ticketId) async {
-    try {
-      final response = await _client.patch(
-        '${ApiConstants.ticketsEndpoint}/$ticketId/close',
-        requiresAuth: true,
-      );
-      if (response is Map) {
-        return Map<String, dynamic>.from(response);
-      }
-      return {};
-    } catch (_) {
-      return {};
+    final response = await _client.patch(
+      '${ApiConstants.ticketsEndpoint}/$ticketId/close',
+      requiresAuth: true,
+    );
+    if (response is Map) {
+      return Map<String, dynamic>.from(response);
     }
+    return {};
   }
 
   /// Mengambil satu tiket beserta seluruh riwayat pesannya.

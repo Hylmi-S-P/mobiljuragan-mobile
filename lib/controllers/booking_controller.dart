@@ -54,6 +54,7 @@ class BookingController extends ChangeNotifier {
     String? idPemilik,
   }) : _apiService = apiService ?? BookingApiService(),
        _sessionUserId = idPemilik {
+    AppConfigStore.instance.addListener(notifyListeners);
     _init();
   }
 
@@ -88,7 +89,10 @@ class BookingController extends ChangeNotifier {
        pelanggan — jejak aktivitas pemilik akun sebelumnya yang tidak boleh
        terlihat oleh akun berikutnya di perangkat yang sama. */
     if (userId == null) {
+      _bookingHistory.clear();
+      _activeBooking = null;
       _resetFormTanpaNotifikasi();
+      notifyListeners();
     }
 
     final repo = repository;
@@ -173,15 +177,18 @@ class BookingController extends ChangeNotifier {
    * angka yang ditampilkan berasal dari server, bukan dihitung sendiri.
    */
   Future<BookingModel?> ambilTarifTerbaru(String bookingId) async {
+    final gen = _sessionGen;
     try {
       final json = await _apiService.fetchBookingDetail(bookingId);
-      if (json.isEmpty) return null;
+      if (gen != _sessionGen || json.isEmpty) return null;
 
       final quoted = json['quotedAmount'];
-      final tarif = quoted == null ? null : int.tryParse(quoted.toString());
+      final tarif =
+          quoted == null ? null : num.tryParse(quoted.toString().trim())?.round();
       final finalRaw = json['finalAmount'];
-      final totalAkhir =
-          finalRaw == null ? null : int.tryParse(finalRaw.toString());
+      final totalAkhir = finalRaw == null
+          ? null
+          : num.tryParse(finalRaw.toString().trim())?.round();
 
       /* Ambil model yang sudah ada di riwayat supaya data kendaraan dan jadwal
          tetap utuh; yang diperbarui hanya angka tarifnya. */
@@ -254,6 +261,7 @@ class BookingController extends ChangeNotifier {
 
   @override
   void dispose() {
+    AppConfigStore.instance.removeListener(notifyListeners);
     _bookingsSubscription?.cancel();
     super.dispose();
   }
@@ -395,7 +403,7 @@ class BookingController extends ChangeNotifier {
     final jadwalError = validasiJadwalSewa(
       tanggal: _selectedDate,
       labelJam: _selectedTime,
-      now: DateTime.now(),
+      now: sekarangWit(),
       leadTime: const Duration(minutes: 115),
     );
     if (jadwalError != null) {
@@ -471,33 +479,74 @@ class BookingController extends ChangeNotifier {
     return false;
   }
 
-  /// Mencatat tagihan sudah dibayar pada salinan lokal setelah bukti transfer
-  /// terkirim, supaya layar langsung menampilkan keadaan menunggu verifikasi
-  /// tanpa menunggu sinkronisasi. Status sebenarnya tetap ditentukan server.
-  void completeOnlinePayment({
+  /// Mencatat tagihan sudah dibayar lunas dari server ke salinan lokal.
+  Future<void> markPaymentPaid({
     required String bookingId,
     required PaymentMethodType paymentMethod,
     String? referenceCode,
-  }) {
+    DateTime? paidAt,
+  }) async {
     final index = _bookingHistory.indexWhere((b) => b.id == bookingId);
-    if (index != -1) {
-      /* Nomor referensi hanya diisi kalau server memang mengirimkannya.
-         Sebelumnya aplikasi mengarang `TRX-MBJ-xxxxxxx` sendiri, sehingga
-         pelanggan melihat nomor transaksi yang tidak pernah dikenal backend. */
-      final updated = _bookingHistory[index].copyWith(
-        paymentMethodType: paymentMethod,
-        status: BookingStatus.menungguPembayaran,
-        paymentStatus: 'PENDING_VERIFICATION',
-        paidAt: DateTime.now(),
-        paymentReference: referenceCode,
-      );
-      _bookingHistory[index] = updated;
-      if (_activeBooking?.id == bookingId) {
-        _activeBooking = updated;
-      }
-      repository?.saveBooking(updated);
-      notifyListeners();
+    if (index == -1) return;
+
+    final updated = _bookingHistory[index].copyWith(
+      paymentMethodType: paymentMethod,
+      status: BookingStatus.pembayaranSelesai,
+      paymentStatus: 'PAID',
+      paidAt: paidAt ?? DateTime.now(),
+      paymentReference: referenceCode,
+    );
+    _bookingHistory[index] = updated;
+    if (_activeBooking?.id == bookingId) {
+      _activeBooking = updated;
     }
+    notifyListeners();
+    await repository?.saveBooking(updated);
+  }
+
+  /// Mencatat bukti transfer telah diunggah dan sedang menunggu verifikasi admin.
+  Future<void> markPaymentPendingVerification({
+    required String bookingId,
+    required PaymentMethodType paymentMethod,
+    String? referenceCode,
+  }) async {
+    final index = _bookingHistory.indexWhere((b) => b.id == bookingId);
+    if (index == -1) return;
+
+    final updated = _bookingHistory[index].copyWith(
+      paymentMethodType: paymentMethod,
+      status: BookingStatus.menungguPembayaran,
+      paymentStatus: 'PENDING_VERIFICATION',
+      paidAt: DateTime.now(),
+      paymentReference: referenceCode,
+    );
+    _bookingHistory[index] = updated;
+    if (_activeBooking?.id == bookingId) {
+      _activeBooking = updated;
+    }
+    notifyListeners();
+    await repository?.saveBooking(updated);
+  }
+
+  /// Alias terpisah untuk memperbarui status pembayaran secara jujur sesuai state server.
+  Future<void> completeOnlinePayment({
+    required String bookingId,
+    required PaymentMethodType paymentMethod,
+    String? referenceCode,
+    bool isVerifiedPaid = true,
+  }) {
+    if (isVerifiedPaid) {
+      return markPaymentPaid(
+        bookingId: bookingId,
+        paymentMethod: paymentMethod,
+        referenceCode: referenceCode,
+      );
+    }
+    return markPaymentPendingVerification(
+      bookingId: bookingId,
+      paymentMethod: paymentMethod,
+      referenceCode: referenceCode,
+    );
   }
 
   /// Alias metode konfirmasi pemesanan untuk kompatibilitas alur terdahulu
@@ -524,10 +573,11 @@ class BookingController extends ChangeNotifier {
     String? accountNumber,
     String? accountHolderName,
   }) async {
-    final index = _bookingHistory.indexWhere((b) => b.id == bookingId);
-    if (index == -1) return 'Pesanan tidak ditemukan.';
+    final gen = _sessionGen;
+    final initialIndex = _bookingHistory.indexWhere((b) => b.id == bookingId);
+    if (initialIndex == -1) return 'Pesanan tidak ditemukan.';
 
-    final target = _bookingHistory[index];
+    final target = _bookingHistory[initialIndex];
 
     Map<String, dynamic>? hasilServer;
     if (repository != null) {
@@ -543,10 +593,15 @@ class BookingController extends ChangeNotifier {
         return e.message;
       }
 
+      if (gen != _sessionGen) return null;
       if (hasilServer == null) {
         return 'Gagal terhubung ke server. Pembatalan pesanan membutuhkan koneksi ke server.';
       }
     }
+
+    if (gen != _sessionGen) return null;
+    final freshIndex = _bookingHistory.indexWhere((b) => b.id == bookingId);
+    if (freshIndex == -1) return 'Pesanan tidak ditemukan.';
 
     final BookingModel? dariServer = hasilServer != null
         ? BookingModel.fromJson(hasilServer, target.vehicle)
@@ -570,11 +625,12 @@ class BookingController extends ChangeNotifier {
       finalAmount: dariServer?.finalAmount ?? target.finalAmount,
     );
 
-    _bookingHistory[index] = updated;
+    _bookingHistory[freshIndex] = updated;
     if (_activeBooking?.id == bookingId) {
       _activeBooking = updated;
     }
     await repository?.saveBooking(updated);
+    if (gen != _sessionGen) return null;
     notifyListeners();
     return null;
   }
@@ -597,8 +653,9 @@ class BookingController extends ChangeNotifier {
     required String accountNumber,
     required String accountHolderName,
   }) async {
-    final index = _bookingHistory.indexWhere((b) => b.id == bookingId);
-    if (index == -1) return false;
+    final gen = _sessionGen;
+    final initialIndex = _bookingHistory.indexWhere((b) => b.id == bookingId);
+    if (initialIndex == -1) return false;
 
     final hasil = await repository?.claimRefundAccountRemote(
       bookingId: bookingId,
@@ -606,9 +663,12 @@ class BookingController extends ChangeNotifier {
       accountNumber: accountNumber,
       accountHolderName: accountHolderName,
     );
-    if (hasil == null) return false;
+    if (hasil == null || gen != _sessionGen) return false;
 
-    final target = _bookingHistory[index];
+    final freshIndex = _bookingHistory.indexWhere((b) => b.id == bookingId);
+    if (freshIndex == -1) return false;
+
+    final target = _bookingHistory[freshIndex];
     final updated = target.copyWith(
       cancellationBank: bankName,
       cancellationAccountNumber: accountNumber,
@@ -616,11 +676,12 @@ class BookingController extends ChangeNotifier {
       refundStatus: hasil['status']?.toString() ?? target.refundStatus,
     );
 
-    _bookingHistory[index] = updated;
+    _bookingHistory[freshIndex] = updated;
     if (_activeBooking?.id == bookingId) {
       _activeBooking = updated;
     }
     await repository?.saveBooking(updated);
+    if (gen != _sessionGen) return false;
     notifyListeners();
     return true;
   }

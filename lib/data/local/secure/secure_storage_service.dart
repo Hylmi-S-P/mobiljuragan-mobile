@@ -98,8 +98,9 @@ class SecureStorageService {
       _cachedTokenExpiry = batasStr;
       _tokenExpiryLoaded = true;
     } else {
+      await _storage.delete(key: _keyTokenExpiry);
       _cachedTokenExpiry = null;
-      _tokenExpiryLoaded = false;
+      _tokenExpiryLoaded = true;
     }
   }
 
@@ -157,11 +158,20 @@ class SecureStorageService {
     String? fullName,
     String? gender,
   }) async {
+    final prevUserId = await getUserId();
+    if (prevUserId != null && prevUserId != userId) {
+      await _storage.delete(key: _keyUserNik);
+      await _storage.delete(key: _keyUserName);
+      await _storage.delete(key: _keyUserGender);
+    }
+
     await _storage.write(key: _keyUserId, value: userId);
     _cachedUserId = userId;
     _userIdLoaded = true;
     if (nik != null && nik.isNotEmpty) {
       await _storage.write(key: _keyUserNik, value: nik);
+    } else if (nik != null && nik.isEmpty) {
+      await _storage.delete(key: _keyUserNik);
     }
     await _storage.write(key: _keyUserPhone, value: phoneNumber);
     if (fullName != null && fullName.isNotEmpty) {

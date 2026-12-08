@@ -1,5 +1,6 @@
 import '../../core/constants/api_constants.dart';
 import '../../core/network/api_client.dart';
+import '../../core/util/rental_duration.dart';
 
 /// Layanan API pemesanan kendaraan (Booking) ke backend MobilJuragan
 class BookingApiService {
@@ -22,8 +23,9 @@ class BookingApiService {
       requiresAuth: true,
       body: {
         'vehicleId': vehicleId,
-        'startDateTime': startDateTime.toUtc().toIso8601String(),
-        'endDateTime': endDateTime.toUtc().toIso8601String(),
+        // Server mewajibkan ISO 8601 UTC (`Z`), jadi wall-clock WIT (+9) dikonversi eksplisit.
+        'startDateTime': witKeUtc(startDateTime).toIso8601String(),
+        'endDateTime': witKeUtc(endDateTime).toIso8601String(),
         'rentalType': withDriver ? 'WITH_DRIVER' : 'WITHOUT_DRIVER',
         if (pickupLocation != null && pickupLocation.isNotEmpty)
           'pickupLocation': pickupLocation,
