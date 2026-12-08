@@ -2364,9 +2364,50 @@ class _OrderStatusScreenState extends State<OrderStatusScreen> with WidgetsBindi
       return const SizedBox.shrink();
     }
 
+    if (remaining.inMilliseconds <= 0) {
+      return Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+        decoration: BoxDecoration(
+          color: const Color(0xFFFEF2F2),
+          borderRadius: BorderRadius.circular(8),
+          border: Border.all(color: const Color(0xFFFECACA)),
+        ),
+        child: const Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(
+              Icons.timer_off_outlined,
+              size: 14,
+              color: Color(0xFFB91C1C),
+            ),
+            SizedBox(width: 6),
+            Flexible(
+              child: Text(
+                'Batas waktu unggah dokumen telah lewat',
+                style: TextStyle(
+                  fontSize: AppTypography.sizeCaption,
+                  fontWeight: FontWeight.w600,
+                  color: Color(0xFFB91C1C),
+                  fontFamily: 'Inter',
+                ),
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
     final jam = remaining.inHours;
     final menit = remaining.inMinutes.remainder(60);
     final mendesak = remaining.inHours < 1;
+    final String labelWaktu;
+    if (jam == 0 && menit == 0) {
+      labelWaktu = 'Sisa waktu unggah dokumen: kurang dari 1 menit';
+    } else if (jam == 0) {
+      labelWaktu = 'Sisa waktu unggah dokumen: $menit menit';
+    } else {
+      labelWaktu = 'Sisa waktu unggah dokumen: $jam jam $menit menit';
+    }
 
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
@@ -2388,7 +2429,7 @@ class _OrderStatusScreenState extends State<OrderStatusScreen> with WidgetsBindi
           const SizedBox(width: 6),
           Flexible(
             child: Text(
-              'Sisa waktu unggah dokumen: $jam jam $menit menit',
+              labelWaktu,
               style: TextStyle(
                 fontSize: AppTypography.sizeCaption,
                 fontWeight: FontWeight.w600,
