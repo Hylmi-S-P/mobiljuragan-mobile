@@ -19,6 +19,7 @@ import '../data/remote/document_api_service.dart';
 import '../models/booking_document_model.dart';
 import '../models/booking_model.dart';
 import '../models/payment_model.dart';
+import '../services/media_permission_service.dart';
 import '../services/notification_service.dart';
 import '../widgets/order_state_banner.dart';
 import '../widgets/refund_account_form.dart';
@@ -33,6 +34,60 @@ import 'main_navigation_screen.dart';
 import '../theme/app_typography.dart';
 import '../widgets/gambar_kendaraan.dart';
 import '../widgets/payment_countdown_chip.dart';
+
+Future<(String, bool)?> _cekIzinSumberGambar(ImageSource source) async {
+  final isCamera = source == ImageSource.camera;
+  final status = isCamera
+      ? await MediaPermissionService.requestCameraPermission()
+      : await MediaPermissionService.requestGalleryPermission();
+
+  if (status == MediaPermissionStatus.granted) return null;
+  if (status == MediaPermissionStatus.permanentlyDenied) {
+    return (
+      isCamera
+          ? 'Izin kamera ditolak. Aktifkan di Pengaturan.'
+          : 'Izin galeri ditolak. Aktifkan di Pengaturan.',
+      true,
+    );
+  }
+  return (isCamera ? 'Izin kamera diperlukan.' : 'Izin galeri diperlukan.', false);
+}
+
+(String, bool) _pesanErrorPilihGambar(Object error) {
+  if (error is PlatformException) {
+    switch (error.code) {
+      case 'camera_access_denied':
+        return ('Izin kamera ditolak. Aktifkan di Pengaturan.', true);
+      case 'photo_access_denied':
+        return ('Izin galeri ditolak. Aktifkan di Pengaturan.', true);
+      case 'camera_unavailable':
+        return ('Kamera tidak tersedia.', false);
+    }
+  }
+  return (PesanGalat.ramah('Berkas tidak dapat dipilih', galat: error), false);
+}
+
+void _tampilkanSnackBarErrorMedia(
+  BuildContext context,
+  String pesan, {
+  bool bukaPengaturan = false,
+}) {
+  ScaffoldMessenger.of(context).showSnackBar(
+    SnackBar(
+      content: Text(pesan),
+      behavior: SnackBarBehavior.floating,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+      backgroundColor: const Color(0xFFDC2626),
+      action: bukaPengaturan
+          ? SnackBarAction(
+              label: 'Pengaturan',
+              textColor: Colors.white,
+              onPressed: MediaPermissionService.openSettings,
+            )
+          : null,
+    ),
+  );
+}
 
 /// Layar pelacakan status pesanan (Frame 07)
 /// Mengikuti alur stepper Figma dengan penambahan tahap Menunggu Pembayaran
@@ -3526,6 +3581,17 @@ class _OrderStatusScreenState extends State<OrderStatusScreen> with WidgetsBindi
 
     if (source == null) return;
 
+    final hasilIzin = await _cekIzinSumberGambar(source);
+    if (!mounted) return;
+    if (hasilIzin != null) {
+      _tampilkanSnackBarErrorMedia(
+        context,
+        hasilIzin.$1,
+        bukaPengaturan: hasilIzin.$2,
+      );
+      return;
+    }
+
     try {
       /* Batas server 5 MB. Perekam gambar sudah mengecilkan dimensi dan
          menurunkan kualitas; kalau hasilnya masih terlalu besar, berkas
@@ -3589,13 +3655,11 @@ class _OrderStatusScreenState extends State<OrderStatusScreen> with WidgetsBindi
       );
     } catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(PesanGalat.ramah('Berkas tidak dapat dipilih', galat: e)),
-          behavior: SnackBarBehavior.floating,
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-          backgroundColor: const Color(0xFFDC2626),
-        ),
+      final (pesanGalat, bukaPengaturan) = _pesanErrorPilihGambar(e);
+      _tampilkanSnackBarErrorMedia(
+        context,
+        pesanGalat,
+        bukaPengaturan: bukaPengaturan,
       );
     }
   }
@@ -6283,6 +6347,21 @@ class _OnlinePaymentSheetModalState extends State<OnlinePaymentSheetModal>
 
     if (source == null) return;
 
+    final hasilIzin = await _cekIzinSumberGambar(source);
+    if (!mounted) return;
+    if (hasilIzin != null) {
+      setState(() {
+        _proofFeedbackMessage = hasilIzin.$1;
+        _proofFeedbackIsError = true;
+      });
+      _tampilkanSnackBarErrorMedia(
+        context,
+        hasilIzin.$1,
+        bukaPengaturan: hasilIzin.$2,
+      );
+      return;
+    }
+
     try {
       final XFile? file = await _paymentImagePicker.pickImage(
         source: source,
@@ -6335,18 +6414,15 @@ class _OnlinePaymentSheetModalState extends State<OnlinePaymentSheetModal>
       );
     } catch (e) {
       if (!mounted) return;
-      final pesanGalat = PesanGalat.ramah('Berkas tidak dapat dipilih', galat: e);
+      final (pesanGalat, bukaPengaturan) = _pesanErrorPilihGambar(e);
       setState(() {
         _proofFeedbackMessage = pesanGalat;
         _proofFeedbackIsError = true;
       });
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(pesanGalat),
-          behavior: SnackBarBehavior.floating,
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-          backgroundColor: const Color(0xFFDC2626),
-        ),
+      _tampilkanSnackBarErrorMedia(
+        context,
+        pesanGalat,
+        bukaPengaturan: bukaPengaturan,
       );
     }
   }
