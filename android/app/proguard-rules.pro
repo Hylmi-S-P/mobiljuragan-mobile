@@ -21,3 +21,6 @@
 # Geolocator & layanan lokasi Play Services.
 -keep class com.baseflow.geolocator.** { *; }
 -dontwarn com.google.android.gms.**
+
+# Permission Handler untuk izin kamera dan galeri.
+-keep class com.baseflow.permissionhandler.** { *; }
